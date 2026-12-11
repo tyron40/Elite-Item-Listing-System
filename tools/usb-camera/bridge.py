@@ -14,11 +14,16 @@ import threading
 import time
 import traceback
 import urllib.request
+import urllib.error
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = pathlib.Path(__file__).resolve().parent
-TOOLS = pathlib.Path(os.environ.get("ELITE_CAMERA_TOOLS", str(ROOT / "tools")))
+HOME = pathlib.Path(os.environ.get("ELITE_CAMERA_HOME", str(ROOT)))
+TOOLS = pathlib.Path(os.environ.get("ELITE_CAMERA_TOOLS", str(HOME / "tools")))
+CONTROL_FILE = HOME / "control.key"
+LOG_FILE = HOME / "camera.log"
+control_key = ""
 VERSION = "4.0"
 ASSET = "scrcpy-win64-v4.0.zip"
 DIGEST = "75dbeb5b00e6f64292f26f70900ae55ca397786bdfb0b9bbeb481a0549047457"
@@ -297,8 +302,18 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Vary", "Origin")
         self.end_headers()
 
+    def _local_control(self):
+        return (self.headers.get("Host") == f"{HOST}:{PORT}"
+                and not self.headers.get("Origin")
+                and bool(control_key)
+                and secrets.compare_digest(self.headers.get("X-Elite-Control", ""), control_key))
+
     def do_GET(self):
         global camera
+        if self.path == "/health":
+            if not self._local_control():
+                return self.reply(403)
+            return self.json(200, {"ready": True, "service": "elite-usb-camera"})
         if not self._authorize() or self.headers.get("X-Elite-Camera") != "1":
             return self.reply(403)
         try:
@@ -324,6 +339,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         global camera
+        if self.path == "/shutdown":
+            if not self._local_control():
+                return self.reply(403)
+            self.json(200, {"ok": True})
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
+            return
         if not self._authorize() or self.headers.get("X-Elite-Camera") != "1":
             return self.reply(403)
         try:
@@ -354,14 +375,122 @@ class Handler(BaseHTTPRequestHandler):
 camera = None
 camera_lock = threading.Lock()
 
-if __name__ == "__main__":
+def get_control_key(create=False):
+    if not CONTROL_FILE.exists() and create:
+        HOME.mkdir(parents=True, exist_ok=True)
+        try:
+            with CONTROL_FILE.open("x", encoding="ascii") as f:
+                f.write(secrets.token_hex(32))
+        except FileExistsError:
+            pass
     try:
-        ADB, JAR, FFMPEG = install_tools()
-        with ThreadingHTTPServer((HOST, PORT), Handler) as server:
-            print("\nElite USB Camera is ready. Connect an Android phone by USB, authorize debugging,")
-            print("and open Android USB Camera on https://eliteitemlisting.pages.dev/.")
-            print("Keep this window open. Press Ctrl+C to stop.")
-            server.serve_forever()
+        key = CONTROL_FILE.read_text(encoding="ascii").strip()
+    except FileNotFoundError:
+        return ""
+    return key if re.fullmatch(r"[a-f0-9]{64}", key) else ""
+
+def control_request(path, method="GET"):
+    key = get_control_key()
+    if not key:
+        return False
+    req = urllib.request.Request(
+        f"http://{HOST}:{PORT}{path}",
+        headers={"X-Elite-Control": key},
+        method=method,
+        data=b"" if method == "POST" else None,
+    )
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=2) as response:
+            result = json.load(response)
+            return result.get("ready") is True if path == "/health" else result.get("ok") is True
+    except (OSError, ValueError, urllib.error.URLError):
+        return False
+
+def port_busy():
+    try:
+        with socket.create_connection((HOST, PORT), timeout=0.5):
+            return True
+    except OSError:
+        return False
+
+def start_background():
+    if control_request("/health"):
+        print("Elite USB Camera is already running in the background.")
+        return
+    if port_busy():
+        raise RuntimeError("Port 18765 is occupied. Close the previous camera companion and retry.")
+    install_tools()
+    if not get_control_key(create=True):
+        raise RuntimeError("Could not create the local service control key.")
+    pythonw = pathlib.Path(sys.executable).with_name("pythonw.exe")
+    if not pythonw.is_file():
+        raise RuntimeError("Portable Python windowless runtime is missing.")
+    # Keep the background process independent of the launcher's console.
+    proc = subprocess.Popen(
+        [str(pythonw), "-u", str(pathlib.Path(__file__).resolve()), "--background"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        creationflags=getattr(subprocess, "DETACHED_PROCESS", 0) |
+                      getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+        close_fds=True,
+    )
+    deadline = time.monotonic() + 25
+    while time.monotonic() < deadline:
+        if control_request("/health"):
+            print("Elite USB Camera is ready and running in the background.")
+            print("You can close this window. Use Stop-Elite-USB-Camera.cmd to stop it.")
+            return
+        if proc.poll() is not None:
+            break
+        time.sleep(.35)
+    if proc.poll() is None:
+        proc.terminate()
+    raise RuntimeError(f"Background companion did not start. Check {LOG_FILE}")
+
+def stop_background():
+    if not control_request("/health"):
+        if port_busy():
+            raise RuntimeError("Another process or an older companion is using port 18765.")
+        print("Elite USB Camera is not running.")
+        return
+    if not control_request("/shutdown", "POST"):
+        raise RuntimeError("Unable to stop the companion.")
+    deadline = time.monotonic() + 12
+    while time.monotonic() < deadline:
+        if not port_busy():
+            print("Elite USB Camera stopped.")
+            return
+        time.sleep(.3)
+    raise RuntimeError("Camera companion is still stopping. Try again shortly.")
+
+def serve():
+    global ADB, JAR, FFMPEG, control_key
+    control_key = get_control_key(create=True)
+    if not control_key:
+        raise RuntimeError("Could not read the local service control key.")
+    ADB, JAR, FFMPEG = install_tools()
+    with ThreadingHTTPServer((HOST, PORT), Handler) as server:
+        print("Elite USB Camera is ready.")
+        print("Open Android USB Camera on https://eliteitemlisting.pages.dev/.")
+        server.serve_forever()
+
+if __name__ == "__main__":
+    background_log = None
+    try:
+        if "--background" in sys.argv:
+            HOME.mkdir(parents=True, exist_ok=True)
+            background_log = LOG_FILE.open("w", buffering=1, encoding="utf-8")
+            sys.stdout = sys.stderr = background_log
+            serve()
+        elif "--start" in sys.argv:
+            start_background()
+        elif "--stop" in sys.argv:
+            stop_background()
+        elif "--status" in sys.argv:
+            running = control_request("/health")
+            print("Elite USB Camera is running." if running else "Elite USB Camera is not running.")
+            sys.exit(0 if running else 1)
+        else:
+            serve()
     except KeyboardInterrupt:
         pass
     except Exception as exc:
@@ -371,4 +500,5 @@ if __name__ == "__main__":
     finally:
         if camera:
             camera.stop()
-
+        if background_log:
+            background_log.flush()

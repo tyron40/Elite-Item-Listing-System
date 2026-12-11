@@ -168,8 +168,8 @@ export default function AndroidUsbCamera({ onPhoto, onBack, onClose }: Props) {
         </div>
         <div className="mb-3 rounded-lg border border-gray-700 bg-gray-800/60 p-3 text-xs text-gray-300">
           <p className="mb-2 font-medium text-white">USB debugging • Android 12+ • Windows x64</p>
-          <a href={import.meta.env.BASE_URL + "usb-camera/Elite-USB-Camera.zip?v=2"} download className="inline-block rounded-md bg-emerald-500 px-3 py-2 font-semibold text-white">Download Windows companion</a>
-          <p className="mt-2 leading-relaxed">Extract the ZIP and run Start-Elite-USB-Camera.cmd. All required software is set up automatically on the first launch. Connect your phone using a USB data cable, approve USB debugging and allow browser local network access.</p>
+          <a href={import.meta.env.BASE_URL + "usb-camera/Elite-USB-Camera.zip?v=3"} download className="inline-block rounded-md bg-emerald-500 px-3 py-2 font-semibold text-white">Download Windows companion</a>
+          <p className="mt-2 leading-relaxed">Extract the ZIP and run Start-Elite-USB-Camera.cmd. Setup runs automatically and the window closes when the background camera is ready. Connect your USB phone, approve debugging and allow local network access. Use Stop-Elite-USB-Camera.cmd to stop the companion.</p>
         </div>
         <div className="mb-2 flex gap-2">
           <select aria-label="Connected USB phone" value={serial} onChange={e => setSerial(e.target.value)} disabled={running || busy} className="min-w-0 flex-1 rounded-lg border border-gray-700 bg-gray-800 p-2 text-sm text-white">
