@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Camera, Check, ImagePlus, Loader2, RefreshCw, X } from "lucide-react";
+import { Camera, Check, ImagePlus, Loader2, RefreshCw, Usb, X } from "lucide-react";
+import AndroidUsbCamera from "./AndroidUsbCamera";
 
 interface ImageCaptureProps {
   onCapture: (imageData: string) => void;
@@ -37,6 +38,8 @@ export default function ImageCapture({ onCapture, onClose }: ImageCaptureProps) 
   const [uploading, setUploading] = useState(false);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState("");
+  const [usbMode, setUsbMode] = useState(false);
+  const [capturedViaUsb, setCapturedViaUsb] = useState(false);
   const [quality, setQuality] = useState<CameraQuality>("auto");
   const [starting, setStarting] = useState(false);
   const [frameReady, setFrameReady] = useState(false);
@@ -258,6 +261,7 @@ export default function ImageCapture({ onCapture, onClose }: ImageCaptureProps) 
     ctx.drawImage(liveCanvas || video, 0, 0);
     const dataUrl = canvas.toDataURL("image/jpeg", 0.92);
     setCapturedImage(dataUrl);
+    setCapturedViaUsb(false);
     stopCamera();
     setStream(null);
     setError(null);
@@ -273,6 +277,7 @@ export default function ImageCapture({ onCapture, onClose }: ImageCaptureProps) 
     const reader = new FileReader();
     reader.onload = () => {
       setCapturedImage(reader.result as string);
+      setCapturedViaUsb(false);
       stopCamera();
       setStream(null);
       setError(null);
@@ -288,8 +293,29 @@ export default function ImageCapture({ onCapture, onClose }: ImageCaptureProps) 
 
   const handleRetake = () => {
     setCapturedImage(null);
+    if (capturedViaUsb) {
+      setUsbMode(true);
+      return;
+    }
     void startCamera(selectedDeviceId, quality);
   };
+
+  if (usbMode && !capturedImage) {
+    return <AndroidUsbCamera
+      onPhoto={(image) => {
+        setCapturedImage(image);
+        setCapturedViaUsb(true);
+        setUsbMode(false);
+        setError(null);
+      }}
+      onBack={() => {
+        setUsbMode(false);
+        setCapturedViaUsb(false);
+        void startCamera(selectedDeviceId, quality);
+      }}
+      onClose={onClose}
+    />;
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm">
@@ -316,6 +342,18 @@ export default function ImageCapture({ onCapture, onClose }: ImageCaptureProps) 
             </div>
           ) : (
             <>
+              <button
+                onClick={() => {
+                  stopCamera();
+                  setStream(null);
+                  setStarting(false);
+                  setError(null);
+                  setUsbMode(true);
+                }}
+                className="mb-3 flex w-full items-center justify-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2.5 text-sm font-semibold text-emerald-300 hover:bg-emerald-500/20"
+              >
+                <Usb className="h-4 w-4" /> Android USB Camera (No DroidCam)
+              </button>
               <div className="mb-3 space-y-2">
                 <div className="flex gap-2">
                   <select
