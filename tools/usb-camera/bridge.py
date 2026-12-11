@@ -12,15 +12,18 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import urllib.request
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = pathlib.Path(__file__).resolve().parent
-TOOLS = ROOT / "tools"
+TOOLS = pathlib.Path(os.environ.get("ELITE_CAMERA_TOOLS", str(ROOT / "tools")))
 VERSION = "4.0"
 ASSET = "scrcpy-win64-v4.0.zip"
 DIGEST = "75dbeb5b00e6f64292f26f70900ae55ca397786bdfb0b9bbeb481a0549047457"
+FFMPEG_WHEEL = "https://files.pythonhosted.org/packages/2c/c6/fa760e12a2483469e2bf5058c5faff664acf66cadb4df2ad6205b016a73d/imageio_ffmpeg-0.6.0-py3-none-win_amd64.whl"
+FFMPEG_DIGEST = "02fa47c83703c37df6bfe4896aab339013f62bf02c5ebf2dce6da56af04ffc0a"
 HOST, PORT = "127.0.0.1", 18765
 ORIGINS = {"https://eliteitemlisting.pages.dev", "https://tyron40.github.io"}
 CREATE_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -28,19 +31,23 @@ CREATE_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 def allowed_origin(origin):
     return origin in ORIGINS or bool(re.fullmatch(r"https://[a-z0-9-]+\.eliteitemlisting\.pages\.dev", origin or ""))
 
+def verified_download(url, digest):
+    with urllib.request.urlopen(url, timeout=120) as response:
+        archive = response.read()
+    if hashlib.sha256(archive).hexdigest() != digest:
+        raise RuntimeError("Download checksum failed: " + url)
+    return archive
+
 def install_tools():
     if platform.system() != "Windows" or platform.machine().lower() not in ("amd64", "x86_64"):
         raise RuntimeError("This companion currently supports 64-bit Windows on Intel/AMD.")
     base = TOOLS / "scrcpy-win64-v4.0"
     adb, jar = base / "adb.exe", base / "scrcpy-server"
     if not adb.is_file() or not jar.is_file():
-        print("Downloading verified scrcpy and ADB from GitHub...")
-        TOOLS.mkdir(exist_ok=True)
+        print("[2/3] Downloading verified scrcpy and ADB from GitHub...")
+        TOOLS.mkdir(parents=True, exist_ok=True)
         url = f"https://github.com/Genymobile/scrcpy/releases/download/v{VERSION}/{ASSET}"
-        with urllib.request.urlopen(url, timeout=120) as response:
-            archive = response.read()
-        if hashlib.sha256(archive).hexdigest() != DIGEST:
-            raise RuntimeError("scrcpy download checksum failed.")
+        archive = verified_download(url, DIGEST)
         with zipfile.ZipFile(io.BytesIO(archive)) as z:
             for info in z.infolist():
                 if not (TOOLS / info.filename).resolve().is_relative_to(TOOLS.resolve()):
@@ -48,8 +55,27 @@ def install_tools():
             z.extractall(TOOLS)
     if not adb.is_file() or not jar.is_file():
         raise RuntimeError("Could not locate scrcpy's ADB and server files.")
-    import imageio_ffmpeg
-    return str(adb), str(jar), imageio_ffmpeg.get_ffmpeg_exe()
+    print("[2/3] ADB and scrcpy ready.")
+    decoder = TOOLS / "ffmpeg-0.6.0.exe"
+    if not decoder.is_file():
+        print("[3/3] Downloading verified portable FFmpeg video decoder...")
+        archive = verified_download(FFMPEG_WHEEL, FFMPEG_DIGEST)
+        with zipfile.ZipFile(io.BytesIO(archive)) as z:
+            candidates = [name for name in z.namelist()
+                          if name.startswith("imageio_ffmpeg/binaries/")
+                          and name.endswith(".exe")]
+            if len(candidates) != 1:
+                raise RuntimeError("FFmpeg executable missing from the verified archive.")
+            temp = decoder.with_suffix(".tmp")
+            temp.write_bytes(z.read(candidates[0]))
+            temp.replace(decoder)
+    print("[3/3] FFmpeg ready. Checking tool startup...")
+    for tool, flag in ((adb, "version"), (decoder, "-version")):
+        check = subprocess.run([str(tool), flag], capture_output=True, text=True,
+                               timeout=20, creationflags=CREATE_FLAGS)
+        if check.returncode:
+            raise RuntimeError(f"{tool.name} failed to start: {check.stderr.strip() or check.returncode}")
+    return str(adb), str(jar), str(decoder)
 
 def run_adb(*args, timeout=12):
     result = subprocess.run([ADB, *args], capture_output=True, text=True,
@@ -340,7 +366,9 @@ if __name__ == "__main__":
         pass
     except Exception as exc:
         print(f"Camera companion failed: {exc}")
+        traceback.print_exc()
         sys.exit(1)
     finally:
         if camera:
             camera.stop()
+
