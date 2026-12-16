@@ -267,7 +267,7 @@ export default function AndroidUsbCamera({ onPhoto, onBack, canCapture }: Props)
             : !frameUrl ? "Waiting for the rear camera preview."
             : undefined,
         }} />
-      <FramedPreview ratio={ratio} framing={framing}>
+      <FramedPreview ratio={ratio} framing={framing} onFramingChange={setFraming} disabled={!frameUrl || !running}>
         {frameUrl ? (
           <img ref={previewRef} src={frameUrl} alt="Live Android camera" className="h-full w-full object-contain"
             onLoad={event => setRatio(event.currentTarget.naturalWidth / event.currentTarget.naturalHeight)} />

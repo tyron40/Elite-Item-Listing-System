@@ -527,7 +527,7 @@ export default function ImageCapture({ photos, setPhotos, details, onDetailsChan
                       ? "This camera doesn't expose a flash to the browser. Try your phone's rear camera or Android USB Camera."
                       : undefined,
                 }} />
-              <FramedPreview ratio={frameRatio} framing={framing}>
+              <FramedPreview ratio={frameRatio} framing={framing} onFramingChange={setFraming} disabled={!frameReady || greenFrame}>
                 <video
                   ref={videoRef}
                   autoPlay

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, FlipHorizontal2, Minus, Plus, RotateCcw, RotateCw, Zap } from "lucide-react";
 
 export const MAX_PRODUCT_PHOTOS = 6;
@@ -7,6 +7,22 @@ const MAX_PHOTO_LENGTH = 750_000;
 export const DEFAULT_FRAMING = { zoom: 1, x: 0.5, y: 0.5, rotation: 0, mirrored: false };
 
 export type PhotoFraming = typeof DEFAULT_FRAMING;
+
+const MIN_PAN_ZOOM = 1.25;
+
+export function movePhotoFraming(framing: PhotoFraming, dx: number, dy: number): PhotoFraming {
+  return {
+    ...framing,
+    zoom: framing.zoom === 1 ? MIN_PAN_ZOOM : framing.zoom,
+    x: Math.max(0, Math.min(1, framing.x + dx)),
+    y: Math.max(0, Math.min(1, framing.y + dy)),
+  };
+}
+
+export function dragPhotoFraming(framing: PhotoFraming, dx: number, dy: number, width: number, height: number) {
+  const zoom = framing.zoom === 1 ? MIN_PAN_ZOOM : framing.zoom;
+  return movePhotoFraming(framing, -dx / (width * (zoom - 1)), -dy / (height * (zoom - 1)));
+}
 
 export function cropPhoto(
   source: CanvasImageSource,
@@ -79,16 +95,60 @@ export async function preparePhotoSelection(files: File[], currentCount: number)
   return { photos, error: errors.join(" ") };
 }
 
-export function FramedPreview({ ratio, framing, children }: {
+export function FramedPreview({ ratio, framing, onFramingChange, disabled, children }: {
   ratio: number;
   framing: PhotoFraming;
+  onFramingChange: (framing: PhotoFraming) => void;
+  disabled?: boolean;
   children: ReactNode;
 }) {
+  const drag = useRef<{ pointer: number; x: number; y: number; framing: PhotoFraming; moved: boolean } | null>(null);
+  const [dragging, setDragging] = useState(false);
+
+  const startDrag = (event: PointerEvent<HTMLDivElement>) => {
+    if (disabled || event.button !== 0 || !event.isPrimary || drag.current) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    drag.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, framing, moved: false };
+    setDragging(true);
+  };
+
+  const moveDrag = (event: PointerEvent<HTMLDivElement>) => {
+    const current = drag.current;
+    if (disabled || !current || event.pointerId !== current.pointer) return;
+    const x = event.clientX - current.x;
+    const y = event.clientY - current.y;
+    if (!current.moved && Math.hypot(x, y) < 5) return;
+    const { width, height } = event.currentTarget.getBoundingClientRect();
+    if (!width || !height) return;
+    current.framing = dragPhotoFraming(current.framing, x, y, width, height);
+    current.x = event.clientX;
+    current.y = event.clientY;
+    current.moved = true;
+    onFramingChange(current.framing);
+  };
+
+  const endDrag = (event: PointerEvent<HTMLDivElement>) => {
+    if (drag.current?.pointer !== event.pointerId) return;
+    drag.current = null;
+    setDragging(false);
+  };
+
   const sideways = framing.rotation % 180 !== 0;
   const displayedRatio = sideways ? 1 / ratio : ratio;
   return (
     <div className="flex justify-center overflow-hidden rounded-xl bg-black ring-1 ring-white/10">
-      <div className="relative overflow-hidden" style={{ width: `min(100%, ${displayedRatio * 36}vh)`, aspectRatio: displayedRatio }}>
+      <div
+        className={`relative overflow-hidden ${disabled ? "" : `touch-none select-none ${dragging ? "cursor-grabbing" : "cursor-grab"}`}`}
+        aria-label="Camera preview. Drag to reposition the photo."
+        style={{ width: `min(100%, ${displayedRatio * 36}vh)`, aspectRatio: displayedRatio }}
+        onPointerDown={startDrag}
+        onPointerMove={moveDrag}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
+        onLostPointerCapture={endDrag}
+        onDragStart={event => event.preventDefault()}
+        onContextMenu={event => { if (!disabled) event.preventDefault(); }}
+      >
         <div className="absolute inset-0" style={{
           transform: `scale(${framing.zoom})`,
           transformOrigin: `${framing.x * 100}% ${framing.y * 100}%`,
@@ -155,14 +215,11 @@ export function FramingControls({ value, onChange, disabled }: {
   disabled?: boolean;
 }) {
   const button = "flex h-9 min-w-9 items-center justify-center rounded-md bg-gray-800 px-2 text-gray-100 hover:bg-gray-700 disabled:opacity-40";
-  const pan = (axis: "x" | "y", step: number) => {
-    onChange({ ...value, [axis]: Math.max(0, Math.min(1, value[axis] + step)) });
-  };
+  const pan = (x: number, y: number) => onChange(movePhotoFraming(value, x, y));
   const zoom = (amount: number) => {
     const next = Math.max(1, Math.min(4, amount));
     onChange(next === 1 ? { ...value, zoom: 1, x: 0.5, y: 0.5 } : { ...value, zoom: next });
   };
-  const canPan = !disabled && value.zoom > 1;
 
   return (
     <div className="mt-2 flex flex-wrap items-center justify-between gap-2" role="group" aria-label="Digital framing">
@@ -173,13 +230,13 @@ export function FramingControls({ value, onChange, disabled }: {
         <button type="button" className={button} title="Zoom in" aria-label="Zoom in" disabled={disabled || value.zoom === 4} onClick={() => zoom(value.zoom + 0.25)}><Plus size={16} /></button>
       </div>
       <div className="flex items-center gap-1">
-        <button type="button" className={button} title="Pan left" aria-label="Pan left" disabled={!canPan || value.x === 0} onClick={() => pan("x", -0.125)}><ArrowLeft size={16} /></button>
-        <button type="button" className={button} title="Pan up" aria-label="Pan up" disabled={!canPan || value.y === 0} onClick={() => pan("y", -0.125)}><ArrowUp size={16} /></button>
-        <button type="button" className={button} title="Pan down" aria-label="Pan down" disabled={!canPan || value.y === 1} onClick={() => pan("y", 0.125)}><ArrowDown size={16} /></button>
-        <button type="button" className={button} title="Pan right" aria-label="Pan right" disabled={!canPan || value.x === 1} onClick={() => pan("x", 0.125)}><ArrowRight size={16} /></button>
+        <button type="button" className={button} title="Pan left" aria-label="Pan left" disabled={disabled || value.x === 0} onClick={() => pan(-0.125, 0)}><ArrowLeft size={16} /></button>
+        <button type="button" className={button} title="Pan up" aria-label="Pan up" disabled={disabled || value.y === 0} onClick={() => pan(0, -0.125)}><ArrowUp size={16} /></button>
+        <button type="button" className={button} title="Pan down" aria-label="Pan down" disabled={disabled || value.y === 1} onClick={() => pan(0, 0.125)}><ArrowDown size={16} /></button>
+        <button type="button" className={button} title="Pan right" aria-label="Pan right" disabled={disabled || value.x === 1} onClick={() => pan(0.125, 0)}><ArrowRight size={16} /></button>
         <button type="button" className={button + " text-xs"} disabled={disabled || value.zoom === 1} onClick={() => zoom(1)}>Reset</button>
       </div>
-      {value.zoom === 1 && <p className="w-full text-xs text-gray-400">Zoom in digitally to pan the frame.</p>}
+      <p className="w-full text-xs text-gray-400">Drag the preview or use the arrows to frame the photo.</p>
     </div>
   );
 }
