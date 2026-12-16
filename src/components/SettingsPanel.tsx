@@ -105,7 +105,7 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
               <Globe className="h-4 w-4 text-gray-500" />
               <h3 className="text-sm font-semibold text-gray-700">Additional Search Sources</h3>
             </div>
-            <p className="mb-3 text-xs text-gray-400">Add custom websites that the AI will search in addition to Amazon, eBay, Best Buy, and other default retailers.</p>
+            <p className="mb-3 text-xs text-gray-400">Add public stores for exact-item price searches. Google helps find product pages. ChatGPT and Copilot open as cross-check links.</p>
 
             {/* Existing sources */}
             {loading ? (

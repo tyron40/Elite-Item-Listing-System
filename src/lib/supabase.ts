@@ -30,6 +30,12 @@ export interface ProductResult {
   authenticityNote: string;
   photoMatch?: "exact" | "family";
   photoMatchNote?: string;
+  priceCondition?: string;
+  sourceChecks?: Array<{
+    name: string;
+    url: string;
+    status: "priced" | "matched" | "no-match" | "needs-id" | "unavailable" | "cross-check";
+  }>;
 }
 
 export interface SearchRecord {
