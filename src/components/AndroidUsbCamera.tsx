@@ -255,6 +255,18 @@ export default function AndroidUsbCamera({ onPhoto, onBack, canCapture }: Props)
           <option value="compatibility">Compatibility</option>
         </select>
       </label>
+      <CameraImageControls framing={framing} onChange={setFraming} disabled={!frameUrl || !running}
+        flash={{
+          enabled: flashOn,
+          available: flashAvailable,
+          busy: flashBusy || adjustingFocus,
+          onToggle: () => void toggleFlash(),
+          hint: facing === "front" ? "Select Rear camera to use the phone's flash."
+            : !running ? "Start the rear camera to use Flash."
+            : !flashAvailable ? "Update the Windows companion using the download above, stop the old copy, and start the new one."
+            : !frameUrl ? "Waiting for the rear camera preview."
+            : undefined,
+        }} />
       <FramedPreview ratio={ratio} framing={framing}>
         {frameUrl ? (
           <img ref={previewRef} src={frameUrl} alt="Live Android camera" className="h-full w-full object-contain"
@@ -265,8 +277,6 @@ export default function AndroidUsbCamera({ onPhoto, onBack, canCapture }: Props)
           </div>
         )}
       </FramedPreview>
-      <CameraImageControls framing={framing} onChange={setFraming} disabled={!frameUrl || !running}
-        flash={flashAvailable ? { enabled: flashOn, busy: flashBusy || adjustingFocus, onToggle: () => void toggleFlash() } : undefined} />
       {lensZoom !== null && <CameraZoomControls zoom={lensZoom} onZoom={direction => void adjustZoom(direction)}
         disabled={!frameUrl || !running || adjustingFocus || flashBusy} settling={adjustingFocus}
         atMin={zoomLimit === "out"} atMax={zoomLimit === "in" || lensZoom >= 4} />}

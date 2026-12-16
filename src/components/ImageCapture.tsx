@@ -515,6 +515,18 @@ export default function ImageCapture({ photos, setPhotos, details, onDetailsChan
                   </select>
                 </div>
               </div>
+              <CameraImageControls framing={framing} onChange={setFraming} disabled={!frameReady || greenFrame}
+                flash={{
+                  enabled: flashOn,
+                  available: flashAvailable,
+                  busy: flashBusy || adjustingFocus,
+                  onToggle: () => void toggleFlash(),
+                  hint: !frameReady || greenFrame
+                    ? "Flash becomes available when a supported camera is live."
+                    : !flashAvailable
+                      ? "This camera doesn't expose a flash to the browser. Try your phone's rear camera or Android USB Camera."
+                      : undefined,
+                }} />
               <FramedPreview ratio={frameRatio} framing={framing}>
                 <video
                   ref={videoRef}
@@ -525,8 +537,6 @@ export default function ImageCapture({ photos, setPhotos, details, onDetailsChan
                 />
                 {previewMode === "compatible" && <canvas ref={previewRef} className="h-full w-full object-contain" />}
               </FramedPreview>
-              <CameraImageControls framing={framing} onChange={setFraming} disabled={!frameReady || greenFrame}
-                flash={flashAvailable ? { enabled: flashOn, busy: flashBusy || adjustingFocus, onToggle: () => void toggleFlash() } : undefined} />
               {cameraZoom && <CameraZoomControls zoom={cameraZoom.value} onZoom={direction => void adjustCameraZoom(direction)}
                 disabled={!frameReady || greenFrame || adjustingFocus || flashBusy} settling={adjustingFocus}
                 atMin={cameraZoom.value <= cameraZoom.range.min} atMax={cameraZoom.value >= cameraZoom.range.max} />}

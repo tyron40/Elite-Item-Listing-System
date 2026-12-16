@@ -110,20 +110,21 @@ export function CameraImageControls({ framing, onChange, disabled, flash }: {
   framing: PhotoFraming;
   onChange: (framing: PhotoFraming) => void;
   disabled?: boolean;
-  flash?: { enabled: boolean; busy?: boolean; onToggle: () => void };
+  flash: { enabled: boolean; available: boolean; busy?: boolean; onToggle: () => void; hint?: ReactNode };
 }) {
   const button = "flex h-9 items-center gap-1.5 rounded-md bg-gray-800 px-2 text-xs font-medium text-white hover:bg-gray-700 disabled:opacity-40";
   const rotate = (degrees: number) => onChange({ ...framing, rotation: (framing.rotation + degrees + 360) % 360, x: 0.5, y: 0.5 });
   return (
-    <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Flash and photo orientation">
-      {flash && <button type="button" className={button} aria-pressed={flash.enabled} disabled={disabled || flash.busy}
-        onClick={flash.onToggle}><Zap size={15} /> Flash {flash.enabled ? "on" : "off"}</button>}
+    <div className="my-2 flex flex-wrap gap-2" role="group" aria-label="Flash and photo orientation">
+      <button type="button" className={button} aria-pressed={flash.enabled} disabled={disabled || !flash.available || flash.busy}
+        onClick={flash.onToggle}><Zap size={15} /> Flash {flash.enabled ? "On" : "Off"}</button>
       <button type="button" className={button} aria-label="Rotate photo left" disabled={disabled}
         onClick={() => rotate(-90)}><RotateCcw size={15} /> Rotate left</button>
       <button type="button" className={button} aria-label="Rotate photo right" disabled={disabled}
         onClick={() => rotate(90)}><RotateCw size={15} /> Rotate right</button>
       <button type="button" className={button} aria-pressed={framing.mirrored} disabled={disabled}
         onClick={() => onChange({ ...framing, mirrored: !framing.mirrored, x: 1 - framing.x })}><FlipHorizontal2 size={15} /> Flip</button>
+      {flash.hint && <p className="w-full text-xs text-gray-300">{flash.hint}</p>}
     </div>
   );
 }
