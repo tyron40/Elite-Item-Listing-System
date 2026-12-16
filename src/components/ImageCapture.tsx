@@ -570,7 +570,7 @@ export default function ImageCapture({ photos, setPhotos, details, onDetailsChan
               </button>
               <input ref={fileInputRef} type="file" accept="image/*" multiple onChange={handleFileUpload} className="hidden" />
             </div>
-            <p className="mt-1 text-xs text-gray-400">Use photos of the same item. Add a full view and a close-up of the model or barcode label.</p>
+            <p className="mt-1 text-xs text-gray-400">Show the whole item. Extra angles or a label can help narrow the match.</p>
             {photos.length > 0 && (
               <ul className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-6">
                 {photos.map((photo, index) => (

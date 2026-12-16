@@ -318,9 +318,29 @@ export default function ProductResults({
                   <ExternalLink className="h-3.5 w-3.5" />{source.name}
                 </a>
                 <span className="text-xs text-gray-600">
-                  {{ priced: "Verified price", matched: "Exact link found", "no-match": "No exact listing found",
-                    unavailable: "Search unavailable", "needs-id": "Needs a model number or barcode", "cross-check": "Open to cross-check" }[source.status]}
+                  {{ priced: "Verified price", matched: "Exact link found", "no-match": "No matching listing found", similar: "Similar listings found",
+                    unavailable: "Search unavailable", "needs-id": "Needs a clearer view or description", "cross-check": "Open to cross-check" }[source.status]}
                 </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {Boolean(result.visualListings?.length) && (
+        <section className="rounded-xl border border-gray-200 bg-white p-4">
+          <h3 className="mb-2 text-sm font-medium text-gray-700">Visually similar listings</h3>
+          <ul className="space-y-2">
+            {result.visualListings?.map(listing => (
+              <li key={listing.url} className="flex items-center justify-between gap-3 rounded-lg bg-gray-50 px-3 py-2 text-sm">
+                <a href={listing.url} target="_blank" rel="noopener noreferrer"
+                  className="flex min-w-0 items-center gap-2 truncate text-emerald-700 hover:underline">
+                  <ExternalLink className="h-4 w-4 shrink-0" />
+                  <span className="truncate">{listing.url}</span>
+                </a>
+                {typeof listing.price === "number" && <span className="shrink-0 text-gray-700">
+                  ${formatPrice(listing.price)}{listing.condition ? ` (${listing.condition})` : ""}
+                </span>}
               </li>
             ))}
           </ul>

@@ -31,10 +31,11 @@ export interface ProductResult {
   photoMatch?: "exact" | "family";
   photoMatchNote?: string;
   priceCondition?: string;
+  visualListings?: Array<{ url: string; price?: number; condition?: string }>;
   sourceChecks?: Array<{
     name: string;
     url: string;
-    status: "priced" | "matched" | "no-match" | "needs-id" | "unavailable" | "cross-check";
+    status: "priced" | "matched" | "no-match" | "similar" | "needs-id" | "unavailable" | "cross-check";
   }>;
 }
 
