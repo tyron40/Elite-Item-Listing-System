@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Camera, RefreshCw } from "lucide-react";
 
-import { cropPhoto, DEFAULT_FRAMING, FramedPreview, FramingControls } from "./PhotoFraming";
+import { CameraZoomControls, cropPhoto, DEFAULT_FRAMING, FramedPreview, FramingControls } from "./PhotoFraming";
 
 interface Phone { serial: string; model: string; status: string; sdk: number }
 interface Props {
@@ -31,12 +31,18 @@ async function bridge(path: string, body?: object, signal?: AbortSignal) {
 export default function AndroidUsbCamera({ onPhoto, onBack, canCapture }: Props) {
   const [phones, setPhones] = useState<Phone[]>([]);
   const [serial, setSerial] = useState("");
+  const [detail, setDetail] = useState(true);
   const [facing, setFacing] = useState<"back" | "front">("back");
   const [busy, setBusy] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
   const [frameUrl, setFrameUrl] = useState("");
   const [framing, setFraming] = useState(DEFAULT_FRAMING);
+  const [lensZoom, setLensZoom] = useState<number | null>(null);
+  const [zoomLimit, setZoomLimit] = useState<"in" | "out" | null>(null);
+  const [adjustingFocus, setAdjustingFocus] = useState(false);
+  const [focusMessage, setFocusMessage] = useState("");
+  const focusTimer = useRef(0);
   const [ratio, setRatio] = useState(4 / 3);
   const previewRef = useRef<HTMLImageElement>(null);
   const frameRef = useRef("");
@@ -51,6 +57,9 @@ export default function AndroidUsbCamera({ onPhoto, onBack, canCapture }: Props)
 
   const stop = async () => {
     generation.current++;
+    window.clearTimeout(focusTimer.current);
+    setAdjustingFocus(false);
+    setLensZoom(null);
     active.current = false;
     setRunning(false);
     clearFrame();
@@ -79,6 +88,7 @@ export default function AndroidUsbCamera({ onPhoto, onBack, canCapture }: Props)
     void refresh();
     return () => {
       generation.current++;
+      window.clearTimeout(focusTimer.current);
       if (active.current) void bridge("/stop", {}).catch(() => {});
       active.current = false;
       if (frameRef.current) URL.revokeObjectURL(frameRef.current);
@@ -131,14 +141,18 @@ export default function AndroidUsbCamera({ onPhoto, onBack, canCapture }: Props)
     setError("");
     clearFrame();
     setFraming(DEFAULT_FRAMING);
+    setFocusMessage("");
+    setZoomLimit(null);
     const request = ++generation.current;
     active.current = true;
     try {
-      await bridge("/start", { serial, facing });
+      const response = await bridge("/start", { serial, facing, detail });
+      const settings = await response.json() as { cameraZoom?: boolean };
       if (request !== generation.current) {
         void bridge("/stop", {}).catch(() => {});
         return;
       }
+      setLensZoom(settings.cameraZoom ? 1 : null);
       setRunning(true);
     } catch (err) {
       if (request === generation.current) {
@@ -150,9 +164,29 @@ export default function AndroidUsbCamera({ onPhoto, onBack, canCapture }: Props)
     }
   };
 
+  const adjustZoom = async (step: -1 | 1) => {
+    if (!running || adjustingFocus) return;
+    const request = generation.current;
+    const direction = step === 1 ? "in" : "out";
+    setAdjustingFocus(true);
+    setFocusMessage("");
+    try {
+      const response = await bridge("/zoom", { direction });
+      const settings = await response.json() as { zoom: number; changed: boolean };
+      if (request !== generation.current) return;
+      setLensZoom(settings.zoom);
+      setZoomLimit(settings.changed ? null : direction);
+      focusTimer.current = window.setTimeout(() => setAdjustingFocus(false), 750);
+    } catch {
+      if (request !== generation.current) return;
+      setAdjustingFocus(false);
+      setFocusMessage("The phone didn't confirm a camera zoom change. Digital framing is available.");
+    }
+  };
+
   const capture = () => {
     const preview = previewRef.current;
-    if (!canCapture || !running || !preview?.complete || !preview.naturalWidth) return;
+    if (!canCapture || adjustingFocus || !running || !preview?.complete || !preview.naturalWidth) return;
     try {
       onPhoto(cropPhoto(preview, preview.naturalWidth, preview.naturalHeight, framing));
     } catch (error) {
@@ -166,7 +200,7 @@ export default function AndroidUsbCamera({ onPhoto, onBack, canCapture }: Props)
         <h3 className="mb-2 text-sm font-semibold text-emerald-300">Android USB Camera</h3>
       <div className="mb-3 rounded-lg border border-gray-700 bg-gray-800/60 p-3 text-xs text-gray-300">
         <p className="mb-2 font-medium text-white">USB debugging • Android 12+ • Windows x64</p>
-        <a href={import.meta.env.BASE_URL + "usb-camera/Elite-USB-Camera.zip?v=3"} download className="inline-block rounded-md bg-emerald-500 px-3 py-2 font-semibold text-white">Download Windows companion</a>
+        <a href={import.meta.env.BASE_URL + "usb-camera/Elite-USB-Camera.zip?v=4"} download className="inline-block rounded-md bg-emerald-500 px-3 py-2 font-semibold text-white">Download Windows companion</a>
         <p className="mt-2 leading-relaxed">Extract the ZIP and run Start-Elite-USB-Camera.cmd. Setup runs automatically and the window closes when the background camera is ready. Connect your USB phone, approve debugging and allow local network access. Use Stop-Elite-USB-Camera.cmd to stop the companion.</p>
       </div>
       <div className="mb-2 flex gap-2">
@@ -180,6 +214,14 @@ export default function AndroidUsbCamera({ onPhoto, onBack, canCapture }: Props)
         <select aria-label="Phone camera lens" value={facing} onChange={e => setFacing(e.target.value as "back" | "front")} disabled={running || busy} className="flex-1 rounded-lg border border-gray-700 bg-gray-800 p-2 text-sm text-white"><option value="back">Rear camera</option><option value="front">Front camera</option></select>
         {running ? <button onClick={() => void stop()} className="rounded-lg bg-gray-700 px-4 text-sm text-white">Stop</button> : <button disabled={busy || !selected || selected.sdk < 31 || selected.status !== "device"} onClick={() => void start()} className="rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white disabled:opacity-40">{busy ? "Connecting…" : "Start camera"}</button>}
       </div>
+      <label className="mb-3 flex flex-wrap items-center gap-2 text-xs text-gray-300">
+        USB video quality
+        <select value={detail ? "detail" : "compatibility"} onChange={event => setDetail(event.target.value === "detail")}
+          disabled={running || busy} className="rounded-md border border-gray-700 bg-gray-800 p-1.5 text-white">
+          <option value="detail">Higher detail</option>
+          <option value="compatibility">Compatibility</option>
+        </select>
+      </label>
       <FramedPreview ratio={ratio} framing={framing}>
         {frameUrl ? (
           <img ref={previewRef} src={frameUrl} alt="Live Android camera" className="h-full w-full object-contain"
@@ -190,11 +232,15 @@ export default function AndroidUsbCamera({ onPhoto, onBack, canCapture }: Props)
           </div>
         )}
       </FramedPreview>
+      {lensZoom !== null && <CameraZoomControls zoom={lensZoom} onZoom={direction => void adjustZoom(direction)}
+        disabled={!frameUrl || !running || adjustingFocus} settling={adjustingFocus}
+        atMin={zoomLimit === "out"} atMax={zoomLimit === "in" || lensZoom >= 4} />}
+      {focusMessage && <p role="status" className="mt-2 text-xs text-amber-300">{focusMessage}</p>}
       <FramingControls value={framing} onChange={setFraming} disabled={!frameUrl || !running} />
       {error && <p role="alert" className="mt-2 text-xs text-amber-300">{error}</p>}
       <div className="mt-3 flex gap-2">
         <button onClick={onBack} className="flex-1 rounded-lg bg-gray-800 py-2.5 text-sm text-gray-300">Back to webcam</button>
-        <button disabled={!canCapture || !frameUrl || !running} onClick={capture} className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-emerald-500 py-2.5 text-sm font-semibold text-white disabled:opacity-40"><Camera className="h-4 w-4" />Take Photo</button>
+        <button disabled={!canCapture || !frameUrl || !running || adjustingFocus} onClick={capture} className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-emerald-500 py-2.5 text-sm font-semibold text-white disabled:opacity-40"><Camera className="h-4 w-4" />Take Photo</button>
       </div>
     </div>
   );

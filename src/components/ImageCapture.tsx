@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { Camera, Check, ImagePlus, RefreshCw, Usb, X } from "lucide-react";
 import AndroidUsbCamera from "./AndroidUsbCamera";
-import { cropPhoto, DEFAULT_FRAMING, FramedPreview, FramingControls, MAX_PHOTO_DETAILS, MAX_PRODUCT_PHOTOS, preparePhotoSelection } from "./PhotoFraming";
+import { CameraZoomControls, cropPhoto, DEFAULT_FRAMING, FramedPreview, FramingControls, MAX_PHOTO_DETAILS, MAX_PRODUCT_PHOTOS, preparePhotoSelection } from "./PhotoFraming";
 
 interface ImageCaptureProps {
   photos: string[];
@@ -11,6 +11,11 @@ interface ImageCaptureProps {
   onCapture: (photos: string[], details: string) => Promise<void>;
   onClose: () => void;
 }
+
+type CameraZoomRange = { min: number; max: number; step: number };
+type LensCapabilities = MediaTrackCapabilities & { zoom?: CameraZoomRange; focusMode?: string[] };
+type LensSettings = MediaTrackSettings & { zoom?: number };
+type LensConstraints = MediaTrackConstraintSet & { zoom?: number | boolean; focusMode?: string };
 
 type CameraQuality = "auto" | "480" | "720" | "1080";
 
@@ -41,6 +46,9 @@ export default function ImageCapture({ photos, setPhotos, details, onDetailsChan
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [photoError, setPhotoError] = useState("");
   const [framing, setFraming] = useState(DEFAULT_FRAMING);
+  const [cameraZoom, setCameraZoom] = useState<{ value: number; range: CameraZoomRange } | null>(null);
+  const [adjustingFocus, setAdjustingFocus] = useState(false);
+  const focusTimer = useRef(0);
   const [frameRatio, setFrameRatio] = useState(4 / 3);
   const [uploading, setUploading] = useState(false);
   const [identifying, setIdentifying] = useState(false);
@@ -61,6 +69,7 @@ export default function ImageCapture({ photos, setPhotos, details, onDetailsChan
 
   const stopCamera = () => {
     requestRef.current++;
+    window.clearTimeout(focusTimer.current);
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
   };
@@ -73,6 +82,8 @@ export default function ImageCapture({ photos, setPhotos, details, onDetailsChan
     setGreenFrame(false);
     setResolution("");
     setFraming(DEFAULT_FRAMING);
+    setCameraZoom(null);
+    setAdjustingFocus(false);
     setStarting(true);
     setError(null);
 
@@ -81,7 +92,7 @@ export default function ImageCapture({ photos, setPhotos, details, onDetailsChan
         throw new Error("Camera access is not available in this browser.");
       }
 
-      const video: MediaTrackConstraints = deviceId
+      const video: MediaTrackConstraints & LensConstraints = deviceId
         ? { deviceId: { exact: deviceId } }
         : { facingMode: { ideal: "environment" } };
 
@@ -94,7 +105,18 @@ export default function ImageCapture({ photos, setPhotos, details, onDetailsChan
         video.frameRate = { ideal: 30 };
       }
 
-      const mediaStream = await navigator.mediaDevices.getUserMedia({ video, audio: false });
+      let mediaStream: MediaStream;
+      const supportsZoom = (navigator.mediaDevices.getSupportedConstraints() as MediaTrackSupportedConstraints & { zoom?: boolean }).zoom;
+      try {
+        mediaStream = await navigator.mediaDevices.getUserMedia({
+          video: supportsZoom ? { ...video, zoom: true } as MediaTrackConstraints : video,
+          audio: false,
+        });
+      } catch (error) {
+        if (!supportsZoom || request !== requestRef.current ||
+            !(error instanceof DOMException) || !["NotAllowedError", "OverconstrainedError"].includes(error.name)) throw error;
+        mediaStream = await navigator.mediaDevices.getUserMedia({ video, audio: false });
+      }
       if (request !== requestRef.current) {
         mediaStream.getTracks().forEach((track) => track.stop());
         return;
@@ -103,6 +125,15 @@ export default function ImageCapture({ photos, setPhotos, details, onDetailsChan
       setStream(mediaStream);
       const track = mediaStream.getVideoTracks()[0];
       const actualDevice = track?.getSettings().deviceId;
+      const lens = track?.getCapabilities?.() as LensCapabilities | undefined;
+      if (track && lens?.zoom && lens.zoom.max > lens.zoom.min) {
+        setCameraZoom({ value: (track.getSettings() as LensSettings).zoom ?? lens.zoom.min, range: lens.zoom });
+      }
+      if (track && lens?.focusMode?.includes("continuous")) {
+        void track.applyConstraints({ ...track.getConstraints(), advanced: [
+          { focusMode: "continuous" } as LensConstraints,
+        ] }).catch(() => {});
+      }
       if (/droidcam|virtual camera/i.test(track?.label || "")) setPreviewMode("compatible");
       if (actualDevice) setSelectedDeviceId(actualDevice);
 
@@ -257,6 +288,39 @@ export default function ImageCapture({ photos, setPhotos, details, onDetailsChan
     };
   }, [stream, previewMode]);
 
+  const adjustCameraZoom = async (direction: -1 | 1) => {
+    const track = streamRef.current?.getVideoTracks()[0];
+    if (!track || !cameraZoom || adjustingFocus) return;
+    const request = requestRef.current;
+    const { value, range } = cameraZoom;
+    const step = range.step > 0 ? range.step : 0.01;
+    const proposed = value + direction * Math.max(0.25, step);
+    const snapped = range.min + Math.round((proposed - range.min) / step) * step;
+    const zoom = Math.max(range.min, Math.min(range.max, Number(snapped.toFixed(5))));
+    const lens = track.getCapabilities() as LensCapabilities;
+    const mode = lens.focusMode?.includes("continuous") ? "continuous"
+      : lens.focusMode?.includes("single-shot") ? "single-shot" : undefined;
+    const constraints = track.getConstraints();
+    setAdjustingFocus(true);
+    try {
+      await track.applyConstraints({ ...constraints, advanced: [
+        { zoom } as LensConstraints,
+        ...(mode ? [{ focusMode: mode } as LensConstraints] : []),
+      ] });
+      if (request !== requestRef.current) return;
+      const applied = (track.getSettings() as LensSettings).zoom;
+      if (applied === undefined || (Math.abs(applied - value) < 0.001 && Math.abs(zoom - value) >= 0.001)) {
+        throw new Error("Camera zoom did not change.");
+      }
+      setCameraZoom({ value: applied, range });
+      focusTimer.current = window.setTimeout(() => setAdjustingFocus(false), 650);
+    } catch {
+      if (request !== requestRef.current) return;
+      setAdjustingFocus(false);
+      setPhotoError("This camera didn't accept the zoom change. Digital framing is available.");
+    }
+  };
+
   const canAddPhoto = !uploading && !identifying && photos.length < MAX_PRODUCT_PHOTOS;
 
   const addPhoto = (photo: string) => {
@@ -267,7 +331,7 @@ export default function ImageCapture({ photos, setPhotos, details, onDetailsChan
   const handleCapture = () => {
     const video = videoRef.current;
     const canvas = previewMode === "compatible" ? previewRef.current : null;
-    if (!canAddPhoto || !video || !frameReady || greenFrame ||
+    if (!canAddPhoto || adjustingFocus || !video || !frameReady || greenFrame ||
       streamRef.current?.getVideoTracks()[0]?.readyState !== "live") return;
     try {
       addPhoto(cropPhoto(canvas || video, canvas?.width || video.videoWidth,
@@ -431,6 +495,9 @@ export default function ImageCapture({ photos, setPhotos, details, onDetailsChan
                 />
                 {previewMode === "compatible" && <canvas ref={previewRef} className="h-full w-full object-contain" />}
               </FramedPreview>
+              {cameraZoom && <CameraZoomControls zoom={cameraZoom.value} onZoom={direction => void adjustCameraZoom(direction)}
+                disabled={!frameReady || greenFrame || adjustingFocus} settling={adjustingFocus}
+                atMin={cameraZoom.value <= cameraZoom.range.min} atMax={cameraZoom.value >= cameraZoom.range.max} />}
               <FramingControls value={framing} onChange={setFraming} disabled={!frameReady || greenFrame} />
               {greenFrame && (
                 <p role="alert" className="mt-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 text-xs text-amber-200">
@@ -440,7 +507,7 @@ export default function ImageCapture({ photos, setPhotos, details, onDetailsChan
               <button
                 type="button"
                 onClick={handleCapture}
-                disabled={!canAddPhoto || starting || !frameReady || greenFrame}
+                disabled={!canAddPhoto || starting || adjustingFocus || !frameReady || greenFrame}
                 className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-gray-800 py-2.5 text-sm font-semibold text-white hover:bg-gray-700 disabled:opacity-40"
               >
                 <Camera className="h-4 w-4" /> Take Photo

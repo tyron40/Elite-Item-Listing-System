@@ -25,6 +25,7 @@ export function cropPhoto(
   for (const [size, quality] of [[1, 0.9], [1, 0.75], [0.75, 0.75], [0.5, 0.7]]) {
     canvas.width = Math.max(1, Math.round(cropWidth * scale * size));
     canvas.height = Math.max(1, Math.round(cropHeight * scale * size));
+    context.imageSmoothingQuality = "high";
     context.fillStyle = "#fff";
     context.fillRect(0, 0, canvas.width, canvas.height);
     context.drawImage(source, (width - cropWidth) * x, (height - cropHeight) * y,
@@ -87,6 +88,26 @@ export function FramedPreview({ ratio, framing, children }: {
   );
 }
 
+export function CameraZoomControls({ zoom, onZoom, disabled, settling, atMin, atMax }: {
+  zoom: number;
+  onZoom: (direction: -1 | 1) => void;
+  disabled?: boolean;
+  settling?: boolean;
+  atMin?: boolean;
+  atMax?: boolean;
+}) {
+  const button = "grid size-9 place-items-center rounded-md bg-gray-800 text-white hover:bg-gray-700 disabled:opacity-40";
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-gray-200" role="group" aria-label="Camera zoom">
+      <span className="font-medium">Camera zoom</span>
+      <button type="button" className={button} title="Zoom camera out" aria-label="Zoom camera out" disabled={disabled || atMin} onClick={() => onZoom(-1)}><Minus size={16} /></button>
+      <output className="w-12 text-center tabular-nums">{Number(zoom.toFixed(2))}×</output>
+      <button type="button" className={button} title="Zoom camera in" aria-label="Zoom camera in" disabled={disabled || atMax} onClick={() => onZoom(1)}><Plus size={16} /></button>
+      {settling && <span role="status" className="text-xs text-gray-400">Adjusting focus…</span>}
+    </div>
+  );
+}
+
 export function FramingControls({ value, onChange, disabled }: {
   value: PhotoFraming;
   onChange: (value: PhotoFraming) => void;
@@ -103,8 +124,9 @@ export function FramingControls({ value, onChange, disabled }: {
   const canPan = !disabled && value.zoom > 1;
 
   return (
-    <div className="mt-2 flex flex-wrap items-center justify-between gap-2" role="group" aria-label="Camera framing">
+    <div className="mt-2 flex flex-wrap items-center justify-between gap-2" role="group" aria-label="Digital framing">
       <div className="flex items-center gap-1">
+        <span className="text-xs text-gray-400">Digital framing</span>
         <button type="button" className={button} title="Zoom out" aria-label="Zoom out" disabled={disabled || value.zoom === 1} onClick={() => zoom(value.zoom - 0.25)}><Minus size={16} /></button>
         <output className="w-12 text-center text-sm tabular-nums text-gray-200" aria-label="Zoom level">{value.zoom}×</output>
         <button type="button" className={button} title="Zoom in" aria-label="Zoom in" disabled={disabled || value.zoom === 4} onClick={() => zoom(value.zoom + 0.25)}><Plus size={16} /></button>
@@ -116,7 +138,7 @@ export function FramingControls({ value, onChange, disabled }: {
         <button type="button" className={button} title="Pan right" aria-label="Pan right" disabled={!canPan || value.x === 1} onClick={() => pan("x", 0.125)}><ArrowRight size={16} /></button>
         <button type="button" className={button + " text-xs"} disabled={disabled || value.zoom === 1} onClick={() => onChange(DEFAULT_FRAMING)}>Reset</button>
       </div>
-      {value.zoom === 1 && <p className="w-full text-xs text-gray-400">Zoom in to pan the frame.</p>}
+      {value.zoom === 1 && <p className="w-full text-xs text-gray-400">Zoom in digitally to pan the frame.</p>}
     </div>
   );
 }

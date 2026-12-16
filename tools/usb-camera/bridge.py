@@ -130,20 +130,26 @@ def extract_jpegs(buffer):
         buffer = buffer[end + 2:]
 
 class Camera:
-    def __init__(self, serial, facing):
+    def __init__(self, serial, facing, detail=True):
         self.serial, self.facing = serial, facing
+        self.detail = detail
         self.stop_event = threading.Event()
         self.lock = threading.Lock()
         self.frame = None
         self.error = None
         self.last_access = time.monotonic()
         self.last_frame = 0
+        self.control_socket = None
+        self.zoom = 1.0
+        self.zoom_updates = 0
+        self.zoom_condition = threading.Condition()
+        self.zoom_lock = threading.Lock()
         self.thread = threading.Thread(target=self.work, daemon=True)
         self.thread.start()
 
     def work(self):
         port = None
-        server = decoder = sock = None
+        server = decoder = sock = control = None
         tag = f"{secrets.randbelow(2**31):08x}"
         remote = f"/data/local/tmp/elite-camera-{tag}.jar"
         try:
@@ -151,13 +157,26 @@ class Camera:
             if self.stop_event.is_set():
                 return
             port = run_adb("-s", self.serial, "forward", "tcp:0", f"localabstract:scrcpy_{tag}")
+            max_size, bit_rate = (1920, 8000000) if self.detail else (1280, 4000000)
             args = ["-s", self.serial, "shell", f"CLASSPATH={remote}", "app_process", "/",
                     "com.genymobile.scrcpy.Server", VERSION, f"scid={tag}", "tunnel_forward=true",
-                    "audio=false", "control=false", "cleanup=false", "raw_stream=true",
+                    "audio=false", "control=true", "clipboard_autosync=false", "cleanup=false",
+                    "raw_stream=true", "send_dummy_byte=true",
                     "video_source=camera", "video_codec=h264", f"camera_facing={self.facing}",
-                    "max_size=1280", "camera_fps=15", "video_bit_rate=4000000"]
-            server = subprocess.Popen([ADB, *args], stdout=subprocess.DEVNULL,
-                                      stderr=subprocess.DEVNULL, creationflags=CREATE_FLAGS)
+                    f"max_size={max_size}", "camera_fps=15", f"video_bit_rate={bit_rate}"]
+            server = subprocess.Popen([ADB, *args], stdout=subprocess.PIPE,
+                                      stderr=subprocess.STDOUT, creationflags=CREATE_FLAGS)
+
+            def read_zoom_updates():
+                for line in server.stdout:
+                    match = re.search(rb"Set camera zoom: ([0-9]+(?:\.[0-9]+)?)", line)
+                    if match:
+                        with self.zoom_condition:
+                            self.zoom = float(match[1])
+                            self.zoom_updates += 1
+                            self.zoom_condition.notify_all()
+
+            threading.Thread(target=read_zoom_updates, daemon=True).start()
             deadline = time.monotonic() + 14
             first = b""
             while time.monotonic() < deadline and not self.stop_event.is_set():
@@ -165,23 +184,31 @@ class Camera:
                     raise RuntimeError("Android camera server exited. Check Android 12+, camera permissions, and other camera apps.")
                 try:
                     sock = socket.create_connection((HOST, int(port)), timeout=2)
-                    sock.settimeout(8)
-                    first = sock.recv(65536)
+                    sock.settimeout(3)
+                    # scrcpy v4.0 sends a marker on the video socket before accepting control.
+                    if sock.recv(1) == b"\x00":
+                        control = socket.create_connection((HOST, int(port)), timeout=2)
+                        sock.settimeout(8)
+                        first = sock.recv(65536)
                     if first:
                         break
                 except OSError:
                     pass
+                if control:
+                    control.close()
+                    control = None
                 if sock:
                     sock.close()
                     sock = None
                 time.sleep(.25)
             if self.stop_event.is_set():
                 return
-            if not first or not sock:
+            if not first or not sock or not control:
                 raise RuntimeError("No USB camera video received. Unlock the phone and enable camera access.")
+            self.control_socket = control
             decoder = subprocess.Popen([FFMPEG, "-hide_banner", "-loglevel", "error", "-f", "h264",
                 "-probesize", "32768", "-analyzeduration", "0", "-i", "pipe:0", "-an",
-                "-vf", "fps=10", "-c:v", "mjpeg", "-q:v", "4", "-f", "image2pipe", "pipe:1"],
+                "-vf", "fps=10", "-c:v", "mjpeg", "-q:v", "2", "-f", "image2pipe", "pipe:1"],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 creationflags=CREATE_FLAGS, bufsize=0)
             def feed():
@@ -244,6 +271,11 @@ class Camera:
                 self.error = str(exc)
         finally:
             self.stop_event.set()
+            self.control_socket = None
+            if control:
+                control.close()
+            with self.zoom_condition:
+                self.zoom_condition.notify_all()
             if sock:
                 sock.close()
             for proc in (decoder, server):
@@ -262,6 +294,23 @@ class Camera:
                 run_adb("-s", self.serial, "shell", "rm", "-f", remote, timeout=4)
             except Exception:
                 pass
+
+    def adjust_zoom(self, direction):
+        # These are the two empty camera zoom messages in scrcpy v4.0.
+        # No other scrcpy control messages are exposed to the website.
+        with self.zoom_lock, self.zoom_condition:
+            control = self.control_socket
+            if not control or self.stop_event.is_set():
+                raise RuntimeError("The camera is not ready for zoom.")
+            start = self.zoom
+            expected = self.zoom_updates + 4
+            control.sendall(bytes([19 if direction == "in" else 20]) * 4)
+            self.zoom_condition.wait_for(
+                lambda: self.zoom_updates >= expected or self.stop_event.is_set(), timeout=1.2
+            )
+            if self.stop_event.is_set() or self.zoom_updates < expected:
+                raise RuntimeError("This Android camera did not report a zoom update.")
+            return {"zoom": self.zoom, "changed": abs(self.zoom - start) > 0.001}
 
     def stop(self):
         self.stop_event.set()
@@ -358,6 +407,15 @@ class Handler(BaseHTTPRequestHandler):
                         camera.stop()
                         camera = None
                 return self.json(200, {"ok": True})
+            if self.path == "/zoom":
+                direction = data.get("direction")
+                if direction not in ("in", "out"):
+                    return self.json(400, {"error": "Choose zoom in or zoom out."})
+                with camera_lock:
+                    current = camera
+                if not current:
+                    return self.json(409, {"error": "Start the Android camera first."})
+                return self.json(200, current.adjust_zoom(direction))
             if self.path != "/start":
                 return self.reply(404)
             serial, facing = data.get("serial"), data.get("facing")
@@ -367,8 +425,8 @@ class Handler(BaseHTTPRequestHandler):
             with camera_lock:
                 if camera:
                     camera.stop()
-                camera = Camera(serial, facing)
-            return self.json(200, {"ok": True})
+                camera = Camera(serial, facing, detail=data.get("detail") is not False)
+            return self.json(200, {"ok": True, "cameraZoom": True})
         except Exception as exc:
             self.json(503, {"error": str(exc)})
 

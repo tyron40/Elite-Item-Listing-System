@@ -10,6 +10,9 @@ No separately installed Python, ADB, FFmpeg, DroidCam or Wi-Fi required.
    options > USB debugging and accept the authorization prompt on the phone.
 4. Open https://eliteitemlisting.pages.dev/ > Take Photo > Android USB Camera.
    Allow local network access, select the phone and press Start camera.
+   Use Camera zoom for Android camera adjustments and Digital framing to pan.
+   Wait while focus adjusts before taking a photo. Camera zoom and focus depend
+   on the phone and selected lens. Older companions only offer digital framing.
 
 MANAGE THE COMPANION
 - Check-Elite-USB-Camera.cmd: shows whether the service is running.
