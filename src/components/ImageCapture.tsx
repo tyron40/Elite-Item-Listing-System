@@ -4,7 +4,7 @@ import AndroidUsbCamera from "./AndroidUsbCamera";
 import { cropPhoto, DEFAULT_FRAMING, FramedPreview, FramingControls, MAX_PRODUCT_PHOTOS, preparePhotoUpload } from "./PhotoFraming";
 
 interface ImageCaptureProps {
-  onCapture: (photos: string[]) => void;
+  onCapture: (photos: string[]) => Promise<void>;
   onClose: () => void;
 }
 
@@ -40,6 +40,7 @@ export default function ImageCapture({ onCapture, onClose }: ImageCaptureProps) 
   const [framing, setFraming] = useState(DEFAULT_FRAMING);
   const [frameRatio, setFrameRatio] = useState(4 / 3);
   const [uploading, setUploading] = useState(false);
+  const [identifying, setIdentifying] = useState(false);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState("");
   const [usbMode, setUsbMode] = useState(false);
@@ -253,7 +254,7 @@ export default function ImageCapture({ onCapture, onClose }: ImageCaptureProps) 
     };
   }, [stream, previewMode]);
 
-  const canAddPhoto = !uploading && photos.length < MAX_PRODUCT_PHOTOS;
+  const canAddPhoto = !uploading && !identifying && photos.length < MAX_PRODUCT_PHOTOS;
 
   const addPhoto = (photo: string) => {
     setPhotos(previous => previous.length < MAX_PRODUCT_PHOTOS ? [...previous, photo] : previous);
@@ -295,6 +296,18 @@ export default function ImageCapture({ onCapture, onClose }: ImageCaptureProps) 
     setUploading(false);
   };
 
+  const identifyProduct = async () => {
+    setIdentifying(true);
+    setPhotoError("");
+    try {
+      await onCapture(photos);
+    } catch (error) {
+      setPhotoError(error instanceof Error ? error.message : "Couldn't identify the item. Try another photo.");
+    } finally {
+      setIdentifying(false);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
       <div role="dialog" aria-modal="true" aria-label="Identify by photo" className="max-h-[95vh] w-full max-w-xl overflow-y-auto rounded-2xl">
@@ -308,6 +321,7 @@ export default function ImageCapture({ onCapture, onClose }: ImageCaptureProps) 
             <button
               onClick={onClose}
               aria-label="Close photo lookup"
+              disabled={identifying}
               className="rounded-lg p-1.5 text-gray-400 transition hover:bg-gray-800 hover:text-white"
             >
               <X className="h-5 w-5" />
@@ -451,6 +465,7 @@ export default function ImageCapture({ onCapture, onClose }: ImageCaptureProps) 
                       type="button"
                       aria-label={`Remove photo ${index + 1}`}
                       title={`Remove photo ${index + 1}`}
+                      disabled={identifying}
                       onClick={() => setPhotos(previous => previous.filter((_, i) => i !== index))}
                       className="absolute right-1 top-1 rounded-md bg-black/75 p-1 text-white hover:bg-red-700"
                     >
@@ -463,11 +478,11 @@ export default function ImageCapture({ onCapture, onClose }: ImageCaptureProps) 
             {photoError && <p role="alert" className="mt-2 text-sm text-red-400">{photoError}</p>}
             <button
               type="button"
-              onClick={() => onCapture(photos)}
-              disabled={!photos.length || uploading}
+              onClick={() => void identifyProduct()}
+              disabled={!photos.length || uploading || identifying}
               className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-500 py-2.5 text-sm font-semibold text-white hover:bg-emerald-400 disabled:opacity-40"
             >
-              <Check className="h-4 w-4" /> Identify Product
+              <Check className="h-4 w-4" /> {identifying ? "Checking photos and listings…" : "Identify Product"}
             </button>
           </section>
           {error && <p role="alert" className="mt-3 text-sm text-red-400">{error}</p>}

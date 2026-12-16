@@ -1,5 +1,7 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Search, ScanLine, Loader2, AlertCircle, PackageSearch, History as HistoryIcon, X, RefreshCw, Camera, Tag, BookOpen, Settings as SettingsIcon, ArrowRight, TrendingUp, Award, FileText, LogOut, Users, ChevronDown, Menu, MessageSquare, LayoutTemplate, Home, Usb } from "lucide-react";
+import { BrowserMultiFormatReader } from "@zxing/browser";
+import { BarcodeFormat, DecodeHintType } from "@zxing/library";
 import { supabase, type ProductResult, type SearchRecord } from "@/lib/supabase";
 import { useAuth } from "@/lib/auth";
 import LoginPage from "@/components/LoginPage";
@@ -16,6 +18,25 @@ import SettingsPanel from "@/components/SettingsPanel";
 import LabelQueue, { type QueueItem, type LabelGroup } from "@/components/LabelQueue";
 
 const RecoveryPage = lazy(() => import("@/components/RecoveryPage"));
+
+async function scanProductBarcodes(images: string[]) {
+  const hints = new Map([[DecodeHintType.POSSIBLE_FORMATS, [
+    BarcodeFormat.UPC_A, BarcodeFormat.EAN_8, BarcodeFormat.EAN_13, BarcodeFormat.ITF,
+  ]]]);
+  const reader = new BrowserMultiFormatReader(hints);
+  const codes: string[] = [];
+  for (const image of images) {
+    try {
+      const result = await reader.decodeFromImageUrl(image);
+      if (result.getBarcodeFormat() !== BarcodeFormat.ITF || result.getText().length === 14) {
+        codes.push(result.getText());
+      }
+    } catch {
+      // A barcode is optional. The lookup can still read labels from the photos.
+    }
+  }
+  return codes;
+}
 
 type QueryType = "model" | "barcode";
 type Page = "home" | "search" | "labels" | "training" | "admin" | "messages" | "login-pages" | "recovery";
@@ -50,6 +71,7 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
   const [history, setHistory] = useState<SearchRecord[]>([]);
   const [showHistory, setShowHistory] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const lastPhotoSearch = useRef<{ images: string[]; photoBarcodes: string[] } | null>(null);
   const [lastQuery, setLastQuery] = useState<{ query: string; type: QueryType } | null>(null);
   const [page, setPage] = useState<Page>(() => window.location.hash === "#recovery" ? "recovery" : "home");
   useEffect(() => {
@@ -121,6 +143,7 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
       const data = await response.json() as ProductResult & { error?: string };
       if (data.error) throw new Error(data.error);
       setResult(data);
+      lastPhotoSearch.current = null;
       setLastQuery({ query: searchQuery, type });
       await supabase.from("searches").insert({ query: searchQuery, query_type: type, result: data });
       fetchHistory();
@@ -132,40 +155,54 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
     }
   };
 
-  const handleImageSearch = async (images: string[]) => {
-    setShowImageCapture(false);
-    setLoading(true);
+  const handleImageSearch = async (images: string[], isRefresh = false) => {
+    if (isRefresh) setRefreshing(true);
     setError(null);
-    setResult(null);
     try {
+      const photoBarcodes = isRefresh && lastPhotoSearch.current
+        ? lastPhotoSearch.current.photoBarcodes
+        : await scanProductBarcodes(images);
       const apiUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/product-lookup`;
       const response = await fetch(apiUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}` },
-        body: JSON.stringify({ images, customSites: searchSources, priceLimit }),
+        body: JSON.stringify({ images, photoBarcodes, customSites: searchSources, priceLimit }),
+        signal: AbortSignal.timeout(140_000),
       });
-      if (!response.ok) {
-        const errBody = await response.json().catch(() => ({}));
-        if (response.status === 404) throw new Error(errBody.error || "Could not identify the product from the photo.");
-        throw new Error(errBody.error || `Request failed (${response.status})`);
+      const data = await response.json().catch(() => null) as (ProductResult & { error?: string }) | null;
+      if (!response.ok || !data || data.error) {
+        throw new Error(data?.error || "Couldn't finish the photo search. Try again.");
       }
-      const data = await response.json() as ProductResult & { error?: string };
-      if (data.error) throw new Error(data.error);
+      setShowImageCapture(false);
       setResult(data);
-      setLastQuery({ query: data.title, type: "model" });
+      lastPhotoSearch.current = { images, photoBarcodes };
+      setLastQuery(null);
       await supabase.from("searches").insert({ query: "[Photo] " + data.title, query_type: "image", result: data });
       fetchHistory();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong");
+    } catch (error) {
+      if (!isRefresh) throw error;
+      setError(error instanceof Error ? error.message : "Couldn't refresh the photo search.");
     } finally {
-      setLoading(false);
+      if (isRefresh) setRefreshing(false);
     }
   };
 
   const handleSubmit = (e: React.FormEvent) => { e.preventDefault(); handleSearch(query, queryType); };
-  const handleRefresh = () => { if (lastQuery) handleSearch(lastQuery.query, lastQuery.type, true); };
+  const handleRefresh = () => {
+    if (lastPhotoSearch.current) void handleImageSearch(lastPhotoSearch.current.images, true);
+    else if (result?.photoMatch) setShowImageCapture(true);
+    else if (lastQuery) void handleSearch(lastQuery.query, lastQuery.type, true);
+  };
   const handleBarcodeDetected = (code: string) => { setShowScanner(false); setQuery(code); setQueryType("barcode"); handleSearch(code, "barcode"); };
-  const handleSelectHistory = (record: SearchRecord) => { setShowHistory(false); setQuery(record.query); setQueryType(record.query_type as QueryType); if (record.result) setResult(record.result); };
+  const handleSelectHistory = (record: SearchRecord) => {
+    setShowHistory(false);
+    setQuery(record.query);
+    const type = record.query_type === "barcode" ? "barcode" : "model";
+    setQueryType(type);
+    lastPhotoSearch.current = null;
+    setLastQuery(record.query_type === "image" ? null : { query: record.query, type });
+    if (record.result) setResult(record.result);
+  };
   const handleDeleteHistory = async (id: string) => { await supabase.from("searches").delete().eq("id", id); setHistory((prev) => prev.filter((r) => r.id !== id)); };
   const handlePrintLabel = (product: ProductResult) => { setLabelProduct(product); setPage("labels"); };
 

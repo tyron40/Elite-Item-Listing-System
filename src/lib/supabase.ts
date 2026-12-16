@@ -28,6 +28,8 @@ export interface ProductResult {
   confidence: string;
   authenticity: string;
   authenticityNote: string;
+  photoMatch?: "exact" | "family";
+  photoMatchNote?: string;
 }
 
 export interface SearchRecord {

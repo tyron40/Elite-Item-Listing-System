@@ -83,6 +83,7 @@ export default function ProductResults({
   onPrintLabel,
 }: ProductResultsProps) {
   const { copied, copy } = useCopy();
+  const hasVerifiedPhotoPrice = !result.photoMatch || result.highestPrice > 0;
 
   const confidenceColor =
     result.confidence === "high"
@@ -149,7 +150,7 @@ export default function ProductResults({
         <span
           className={`rounded-full px-3 py-1 text-xs font-medium capitalize ${confidenceColor}`}
         >
-          {result.confidence || "unknown"} confidence
+          {result.photoMatch === "exact" ? "Exact model match" : result.photoMatch === "family" ? "Product family match" : `${result.confidence || "unknown"} confidence`}
         </span>
         <button
           onClick={onRefresh}
@@ -183,6 +184,7 @@ export default function ProductResults({
           />
         </div>
         <p className="text-base font-semibold text-gray-900">{result.title}</p>
+        {result.photoMatchNote && <p className="mt-1 text-sm text-gray-600">{result.photoMatchNote}</p>}
       </div>
 
       {/* Authenticity */}
@@ -248,7 +250,7 @@ export default function ProductResults({
       </div>
 
       {/* Price cards */}
-      <div className="grid gap-4 sm:grid-cols-2">
+      {hasVerifiedPhotoPrice && <div className="grid gap-4 sm:grid-cols-2">
         {/* Highest price */}
         <div className="group rounded-xl border border-gray-200 bg-white p-4 transition hover:border-emerald-300 hover:shadow-md">
           <div className="mb-1 flex items-center justify-between">
@@ -294,7 +296,7 @@ export default function ProductResults({
             {formatPrice(result.finalPrice)}
           </p>
         </div>
-      </div>
+      </div>}
 
       {/* Price note */}
       {result.priceNote && (
@@ -378,13 +380,13 @@ export default function ProductResults({
       <CopyAllButton result={result} formatPrice={formatPrice} />
 
       {/* Print Label button */}
-      <button
+      {hasVerifiedPhotoPrice && <button
         onClick={() => onPrintLabel(result)}
         className="flex w-full items-center justify-center gap-2 rounded-xl bg-gray-900 py-3 font-medium text-white transition hover:bg-gray-800"
       >
         <Printer className="h-4 w-4" />
         Print Label
-      </button>
+      </button>}
     </div>
   );
 }
@@ -405,9 +407,9 @@ function CopyAllButton({
       `DESCRIPTION & SPECS:`,
       ...result.specs.map((s) => `  - ${s}`),
       ``,
-      `HIGHEST PRICE: ${formatPrice(result.highestPrice)}`,
+      `HIGHEST PRICE: ${result.photoMatch && !result.highestPrice ? "Unverified" : formatPrice(result.highestPrice)}`,
       result.highestPriceSourceUrl ? `HIGHEST PRICE SOURCE: ${result.highestPriceSourceUrl}` : "",
-      `FINAL PRICE: ${formatPrice(result.finalPrice)}`,
+      result.photoMatch && !result.highestPrice ? "" : `FINAL PRICE: ${formatPrice(result.finalPrice)}`,
       `PRICE NOTE: ${result.priceNote}`,
       ``,
       `PRODUCT LINKS:`,
