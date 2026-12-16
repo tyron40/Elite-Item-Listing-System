@@ -132,7 +132,7 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
     }
   };
 
-  const handleImageSearch = async (imageData: string) => {
+  const handleImageSearch = async (images: string[]) => {
     setShowImageCapture(false);
     setLoading(true);
     setError(null);
@@ -142,7 +142,7 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
       const response = await fetch(apiUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}` },
-        body: JSON.stringify({ image: imageData, customSites: searchSources, priceLimit }),
+        body: JSON.stringify({ images, customSites: searchSources, priceLimit }),
       });
       if (!response.ok) {
         const errBody = await response.json().catch(() => ({}));

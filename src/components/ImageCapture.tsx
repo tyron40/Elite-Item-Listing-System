@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Camera, Check, ImagePlus, Loader2, RefreshCw, Usb, X } from "lucide-react";
+import { Camera, Check, ImagePlus, RefreshCw, Usb, X } from "lucide-react";
 import AndroidUsbCamera from "./AndroidUsbCamera";
+import { cropPhoto, DEFAULT_FRAMING, FramedPreview, FramingControls, MAX_PRODUCT_PHOTOS, preparePhotoUpload } from "./PhotoFraming";
 
 interface ImageCaptureProps {
-  onCapture: (imageData: string) => void;
+  onCapture: (photos: string[]) => void;
   onClose: () => void;
 }
 
@@ -34,12 +35,14 @@ function isGreenFrame(ctx: CanvasRenderingContext2D, width: number, height: numb
 export default function ImageCapture({ onCapture, onClose }: ImageCaptureProps) {
   const [error, setError] = useState<string | null>(null);
   const [stream, setStream] = useState<MediaStream | null>(null);
-  const [capturedImage, setCapturedImage] = useState<string | null>(null);
+  const [photos, setPhotos] = useState<string[]>([]);
+  const [photoError, setPhotoError] = useState("");
+  const [framing, setFraming] = useState(DEFAULT_FRAMING);
+  const [frameRatio, setFrameRatio] = useState(4 / 3);
   const [uploading, setUploading] = useState(false);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState("");
   const [usbMode, setUsbMode] = useState(false);
-  const [capturedViaUsb, setCapturedViaUsb] = useState(false);
   const [quality, setQuality] = useState<CameraQuality>("auto");
   const [starting, setStarting] = useState(false);
   const [frameReady, setFrameReady] = useState(false);
@@ -65,6 +68,7 @@ export default function ImageCapture({ onCapture, onClose }: ImageCaptureProps) 
     setFrameReady(false);
     setGreenFrame(false);
     setResolution("");
+    setFraming(DEFAULT_FRAMING);
     setStarting(true);
     setError(null);
 
@@ -221,6 +225,7 @@ export default function ImageCapture({ onCapture, onClose }: ImageCaptureProps) 
         setGreenFrame(green);
         setFrameReady(true);
         setResolution(`${width} × ${height}`);
+        setFrameRatio(width / height);
         if (!sawFrame) {
           sawFrame = true;
           setError((previous) => previous?.startsWith("No camera frames received") ? null : previous);
@@ -248,78 +253,51 @@ export default function ImageCapture({ onCapture, onClose }: ImageCaptureProps) 
     };
   }, [stream, previewMode]);
 
+  const canAddPhoto = !uploading && photos.length < MAX_PRODUCT_PHOTOS;
+
+  const addPhoto = (photo: string) => {
+    setPhotos(previous => previous.length < MAX_PRODUCT_PHOTOS ? [...previous, photo] : previous);
+    setPhotoError("");
+  };
+
   const handleCapture = () => {
     const video = videoRef.current;
-    const liveCanvas = previewMode === "compatible" ? previewRef.current : null;
-    if (!video || !frameReady || greenFrame || streamRef.current?.getVideoTracks()[0]?.readyState !== "live") return;
-    const canvas = document.createElement("canvas");
-    canvas.width = liveCanvas?.width || video.videoWidth;
-    canvas.height = liveCanvas?.height || video.videoHeight;
-    if (!canvas.width || !canvas.height) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.drawImage(liveCanvas || video, 0, 0);
-    const dataUrl = canvas.toDataURL("image/jpeg", 0.92);
-    setCapturedImage(dataUrl);
-    setCapturedViaUsb(false);
-    stopCamera();
-    setStream(null);
-    setError(null);
-  };
-
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      setError("Please select an image file.");
-      return;
+    const canvas = previewMode === "compatible" ? previewRef.current : null;
+    if (!canAddPhoto || !video || !frameReady || greenFrame ||
+      streamRef.current?.getVideoTracks()[0]?.readyState !== "live") return;
+    try {
+      addPhoto(cropPhoto(canvas || video, canvas?.width || video.videoWidth,
+        canvas?.height || video.videoHeight, framing));
+    } catch (error) {
+      setPhotoError(error instanceof Error ? error.message : "Couldn't take the photo.");
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      setCapturedImage(reader.result as string);
-      setCapturedViaUsb(false);
-      stopCamera();
-      setStream(null);
-      setError(null);
-    };
-    reader.readAsDataURL(file);
   };
 
-  const handleConfirm = () => {
-    if (!capturedImage) return;
+  const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    if (!files.length || !canAddPhoto) return;
     setUploading(true);
-    onCapture(capturedImage);
-  };
-
-  const handleRetake = () => {
-    setCapturedImage(null);
-    if (capturedViaUsb) {
-      setUsbMode(true);
-      return;
+    setPhotoError("");
+    const remaining = MAX_PRODUCT_PHOTOS - photos.length;
+    const accepted: string[] = [];
+    const errors: string[] = [];
+    for (const file of files.slice(0, remaining)) {
+      try {
+        accepted.push(await preparePhotoUpload(file));
+      } catch (error) {
+        errors.push(`${file.name}: ${error instanceof Error ? error.message : "Couldn't open image."}`);
+      }
     }
-    void startCamera(selectedDeviceId, quality);
+    setPhotos(previous => [...previous, ...accepted].slice(0, MAX_PRODUCT_PHOTOS));
+    if (files.length > remaining) errors.push(`Only ${remaining} more photo${remaining === 1 ? "" : "s"} fit in this lookup.`);
+    setPhotoError(errors.join(" "));
+    setUploading(false);
   };
-
-  if (usbMode && !capturedImage) {
-    return <AndroidUsbCamera
-      onPhoto={(image) => {
-        setCapturedImage(image);
-        setCapturedViaUsb(true);
-        setUsbMode(false);
-        setError(null);
-      }}
-      onBack={() => {
-        setUsbMode(false);
-        setCapturedViaUsb(false);
-        void startCamera(selectedDeviceId, quality);
-      }}
-      onClose={onClose}
-    />;
-  }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm">
-      <div className="w-full max-w-lg p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
+      <div role="dialog" aria-modal="true" aria-label="Identify by photo" className="max-h-[95vh] w-full max-w-xl overflow-y-auto rounded-2xl">
         <div className="rounded-2xl bg-gray-900 p-4 shadow-2xl ring-1 ring-white/10">
           {/* Header */}
           <div className="mb-3 flex items-center justify-between">
@@ -329,17 +307,22 @@ export default function ImageCapture({ onCapture, onClose }: ImageCaptureProps) 
             </h2>
             <button
               onClick={onClose}
+              aria-label="Close photo lookup"
               className="rounded-lg p-1.5 text-gray-400 transition hover:bg-gray-800 hover:text-white"
             >
               <X className="h-5 w-5" />
             </button>
           </div>
 
-          {/* Camera / Preview area */}
-          {capturedImage ? (
-            <div className="relative overflow-hidden rounded-xl ring-1 ring-white/10">
-              <img src={capturedImage} alt="Captured product" className="w-full" />
-            </div>
+          {usbMode ? (
+            <AndroidUsbCamera
+              canCapture={canAddPhoto}
+              onPhoto={addPhoto}
+              onBack={() => {
+                setUsbMode(false);
+                void startCamera(selectedDeviceId, quality);
+              }}
+            />
           ) : (
             <>
               <button
@@ -418,90 +401,76 @@ export default function ImageCapture({ onCapture, onClose }: ImageCaptureProps) 
                   </select>
                 </div>
               </div>
-              <div className="relative overflow-hidden rounded-xl bg-black ring-1 ring-white/10">
+              <FramedPreview ratio={frameRatio} framing={framing}>
                 <video
                   ref={videoRef}
                   autoPlay
                   playsInline
                   muted
-                  className={previewMode === "compatible" ? "absolute inset-0 h-full w-full opacity-0 pointer-events-none" : "w-full object-contain"}
-                  style={{ aspectRatio: "4/3" }}
+                  className={previewMode === "compatible" ? "absolute inset-0 h-full w-full opacity-0 pointer-events-none" : "h-full w-full object-contain"}
                 />
-                {previewMode === "compatible" && <canvas ref={previewRef} className="w-full object-contain" style={{ aspectRatio: "4/3" }} />}
-                <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-8">
-                  <div className="flex h-full w-full flex-col items-center justify-center rounded-lg border-2 border-emerald-400/70 bg-black/10">
-                    <div className="rounded-full bg-black/50 px-3 py-1.5 text-xs font-medium text-white backdrop-blur-sm">Center the product here</div>
-                  </div>
-                </div>
-              </div>
+                {previewMode === "compatible" && <canvas ref={previewRef} className="h-full w-full object-contain" />}
+              </FramedPreview>
+              <FramingControls value={framing} onChange={setFraming} disabled={!frameReady || greenFrame} />
               {greenFrame && (
                 <p role="alert" className="mt-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 text-xs text-amber-200">
                   The camera is sending a solid green frame. If using DroidCam, exit and reopen its PC client, check that the phone preview is live, then select DroidCam Video and press Reconnect. Try Auto or 480p and switch Preview mode if needed.
                 </p>
               )}
-              <p className="mt-2 text-center text-xs text-gray-400">Use good lighting and keep the product inside the frame</p>
+              <button
+                type="button"
+                onClick={handleCapture}
+                disabled={!canAddPhoto || starting || !frameReady || greenFrame}
+                className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-gray-800 py-2.5 text-sm font-semibold text-white hover:bg-gray-700 disabled:opacity-40"
+              >
+                <Camera className="h-4 w-4" /> Take Photo
+              </button>
             </>
           )}
 
-          {/* Action buttons */}
-          {capturedImage ? (
-            <div className="mt-3 flex gap-2">
+          <section className="mt-4 border-t border-gray-700 pt-3" aria-label="Photos for this lookup">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm font-semibold text-white" aria-live="polite">{photos.length} / {MAX_PRODUCT_PHOTOS} photos</p>
               <button
-                onClick={handleRetake}
-                className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-gray-800 py-2.5 text-sm font-medium text-gray-300 transition hover:bg-gray-700"
-              >
-                <RefreshCw className="h-4 w-4" />
-                Retake
-              </button>
-              <button
-                onClick={handleConfirm}
-                disabled={uploading}
-                className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-emerald-500 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-400 disabled:opacity-50"
-              >
-                {uploading ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Identifying...
-                  </>
-                ) : (
-                  <>
-                    <Check className="h-4 w-4" />
-                    Identify Product
-                  </>
-                )}
-              </button>
-            </div>
-          ) : (
-            <div className="mt-3 flex gap-2">
-              <button
-                onClick={handleCapture}
-                disabled={starting || !frameReady || greenFrame}
-                className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-emerald-500 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-400 disabled:opacity-50"
-              >
-                <Camera className="h-4 w-4" />
-                Take Photo
-              </button>
-              <button
+                type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-gray-800 py-2.5 text-sm font-medium text-gray-300 transition hover:bg-gray-700"
+                disabled={!canAddPhoto}
+                className="flex items-center gap-2 rounded-lg bg-gray-800 px-3 py-2 text-sm text-white hover:bg-gray-700 disabled:opacity-40"
               >
-                <ImagePlus className="h-4 w-4" />
-                Upload Photo
+                <ImagePlus className="h-4 w-4" /> {uploading ? "Preparing photos…" : "Upload Photos"}
               </button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                onChange={handleFileUpload}
-                className="hidden"
-              />
+              <input ref={fileInputRef} type="file" accept="image/*" multiple onChange={handleFileUpload} className="hidden" />
             </div>
-          )}
-
-          {error && <p className="mt-3 text-sm text-red-400">{error}</p>}
-          <p className="mt-3 text-center text-xs text-gray-500">
-            Take a clear photo of the product or its label/model number
-          </p>
+            <p className="mt-1 text-xs text-gray-400">Use photos of the same item. Add a full view and a close-up of the model or barcode label.</p>
+            {photos.length > 0 && (
+              <ul className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-6">
+                {photos.map((photo, index) => (
+                  <li key={index} className="relative aspect-square overflow-hidden rounded-md bg-gray-800">
+                    <img src={photo} alt={`Product photo ${index + 1}`} className="h-full w-full object-contain" />
+                    <button
+                      type="button"
+                      aria-label={`Remove photo ${index + 1}`}
+                      title={`Remove photo ${index + 1}`}
+                      onClick={() => setPhotos(previous => previous.filter((_, i) => i !== index))}
+                      className="absolute right-1 top-1 rounded-md bg-black/75 p-1 text-white hover:bg-red-700"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {photoError && <p role="alert" className="mt-2 text-sm text-red-400">{photoError}</p>}
+            <button
+              type="button"
+              onClick={() => onCapture(photos)}
+              disabled={!photos.length || uploading}
+              className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-500 py-2.5 text-sm font-semibold text-white hover:bg-emerald-400 disabled:opacity-40"
+            >
+              <Check className="h-4 w-4" /> Identify Product
+            </button>
+          </section>
+          {error && <p role="alert" className="mt-3 text-sm text-red-400">{error}</p>}
         </div>
       </div>
     </div>

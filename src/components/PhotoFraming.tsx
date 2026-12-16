@@ -1,0 +1,104 @@
+import type { ReactNode } from "react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Minus, Plus } from "lucide-react";
+
+export const MAX_PRODUCT_PHOTOS = 6;
+const MAX_PHOTO_LENGTH = 750_000;
+export const DEFAULT_FRAMING = { zoom: 1, x: 0.5, y: 0.5 };
+
+export type PhotoFraming = typeof DEFAULT_FRAMING;
+
+export function cropPhoto(
+  source: CanvasImageSource,
+  width: number,
+  height: number,
+  { zoom, x, y }: PhotoFraming = DEFAULT_FRAMING,
+) {
+  if (!width || !height) throw new Error("The image is still loading. Try again.");
+  const cropWidth = width / zoom;
+  const cropHeight = height / zoom;
+  const scale = Math.min(1, 1600 / Math.max(cropWidth, cropHeight));
+  const canvas = document.createElement("canvas");
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Your browser couldn't prepare the photo.");
+
+  for (const [size, quality] of [[1, 0.9], [1, 0.75], [0.75, 0.75], [0.5, 0.7]]) {
+    canvas.width = Math.max(1, Math.round(cropWidth * scale * size));
+    canvas.height = Math.max(1, Math.round(cropHeight * scale * size));
+    context.fillStyle = "#fff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(source, (width - cropWidth) * x, (height - cropHeight) * y,
+      cropWidth, cropHeight, 0, 0, canvas.width, canvas.height);
+    const photo = canvas.toDataURL("image/jpeg", quality);
+    if (photo.length <= MAX_PHOTO_LENGTH) return photo;
+  }
+  throw new Error("This photo is too large. Try a smaller image.");
+}
+
+export async function preparePhotoUpload(file: File) {
+  if (file.size > 25_000_000) throw new Error("This file is over 25 MB.");
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    return cropPhoto(image, image.naturalWidth, image.naturalHeight);
+  } catch (error) {
+    if (error instanceof DOMException) throw new Error("Use an image format your browser can open, such as JPEG or PNG.");
+    throw error;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+export function FramedPreview({ ratio, framing, children }: {
+  ratio: number;
+  framing: PhotoFraming;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex justify-center overflow-hidden rounded-xl bg-black ring-1 ring-white/10">
+      <div className="relative overflow-hidden" style={{ width: `min(100%, ${ratio * 36}vh)`, aspectRatio: ratio }}>
+        <div className="absolute inset-0" style={{
+          transform: `scale(${framing.zoom})`,
+          transformOrigin: `${framing.x * 100}% ${framing.y * 100}%`,
+        }}>
+          {children}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function FramingControls({ value, onChange, disabled }: {
+  value: PhotoFraming;
+  onChange: (value: PhotoFraming) => void;
+  disabled?: boolean;
+}) {
+  const button = "flex h-9 min-w-9 items-center justify-center rounded-md bg-gray-800 px-2 text-gray-100 hover:bg-gray-700 disabled:opacity-40";
+  const pan = (axis: "x" | "y", step: number) => {
+    onChange({ ...value, [axis]: Math.max(0, Math.min(1, value[axis] + step)) });
+  };
+  const zoom = (amount: number) => {
+    const next = Math.max(1, Math.min(4, amount));
+    onChange(next === 1 ? DEFAULT_FRAMING : { ...value, zoom: next });
+  };
+  const canPan = !disabled && value.zoom > 1;
+
+  return (
+    <div className="mt-2 flex flex-wrap items-center justify-between gap-2" role="group" aria-label="Camera framing">
+      <div className="flex items-center gap-1">
+        <button type="button" className={button} title="Zoom out" aria-label="Zoom out" disabled={disabled || value.zoom === 1} onClick={() => zoom(value.zoom - 0.25)}><Minus size={16} /></button>
+        <output className="w-12 text-center text-sm tabular-nums text-gray-200" aria-label="Zoom level">{value.zoom}×</output>
+        <button type="button" className={button} title="Zoom in" aria-label="Zoom in" disabled={disabled || value.zoom === 4} onClick={() => zoom(value.zoom + 0.25)}><Plus size={16} /></button>
+      </div>
+      <div className="flex items-center gap-1">
+        <button type="button" className={button} title="Pan left" aria-label="Pan left" disabled={!canPan || value.x === 0} onClick={() => pan("x", -0.125)}><ArrowLeft size={16} /></button>
+        <button type="button" className={button} title="Pan up" aria-label="Pan up" disabled={!canPan || value.y === 0} onClick={() => pan("y", -0.125)}><ArrowUp size={16} /></button>
+        <button type="button" className={button} title="Pan down" aria-label="Pan down" disabled={!canPan || value.y === 1} onClick={() => pan("y", 0.125)}><ArrowDown size={16} /></button>
+        <button type="button" className={button} title="Pan right" aria-label="Pan right" disabled={!canPan || value.x === 1} onClick={() => pan("x", 0.125)}><ArrowRight size={16} /></button>
+        <button type="button" className={button + " text-xs"} disabled={disabled || value.zoom === 1} onClick={() => onChange(DEFAULT_FRAMING)}>Reset</button>
+      </div>
+      {value.zoom === 1 && <p className="w-full text-xs text-gray-400">Zoom in to pan the frame.</p>}
+    </div>
+  );
+}
