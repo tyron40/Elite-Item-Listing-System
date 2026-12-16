@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Minus, Plus } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, FlipHorizontal2, Minus, Plus, RotateCcw, RotateCw, Zap } from "lucide-react";
 
 export const MAX_PRODUCT_PHOTOS = 6;
 export const MAX_PHOTO_DETAILS = 500;
 const MAX_PHOTO_LENGTH = 750_000;
-export const DEFAULT_FRAMING = { zoom: 1, x: 0.5, y: 0.5 };
+export const DEFAULT_FRAMING = { zoom: 1, x: 0.5, y: 0.5, rotation: 0, mirrored: false };
 
 export type PhotoFraming = typeof DEFAULT_FRAMING;
 
@@ -12,11 +12,14 @@ export function cropPhoto(
   source: CanvasImageSource,
   width: number,
   height: number,
-  { zoom, x, y }: PhotoFraming = DEFAULT_FRAMING,
+  { zoom, x, y, rotation, mirrored }: PhotoFraming = DEFAULT_FRAMING,
 ) {
   if (!width || !height) throw new Error("The image is still loading. Try again.");
-  const cropWidth = width / zoom;
-  const cropHeight = height / zoom;
+  const sideways = rotation % 180 !== 0;
+  const orientedWidth = sideways ? height : width;
+  const orientedHeight = sideways ? width : height;
+  const cropWidth = orientedWidth / zoom;
+  const cropHeight = orientedHeight / zoom;
   const scale = Math.min(1, 1600 / Math.max(cropWidth, cropHeight));
   const canvas = document.createElement("canvas");
   const context = canvas.getContext("2d");
@@ -28,8 +31,15 @@ export function cropPhoto(
     context.imageSmoothingQuality = "high";
     context.fillStyle = "#fff";
     context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(source, (width - cropWidth) * x, (height - cropHeight) * y,
-      cropWidth, cropHeight, 0, 0, canvas.width, canvas.height);
+    context.scale(canvas.width / cropWidth, canvas.height / cropHeight);
+    context.translate(-(orientedWidth - cropWidth) * x, -(orientedHeight - cropHeight) * y);
+    if (mirrored) {
+      context.translate(orientedWidth, 0);
+      context.scale(-1, 1);
+    }
+    context.translate(orientedWidth / 2, orientedHeight / 2);
+    context.rotate(rotation * Math.PI / 180);
+    context.drawImage(source, -width / 2, -height / 2, width, height);
     const photo = canvas.toDataURL("image/jpeg", quality);
     if (photo.length <= MAX_PHOTO_LENGTH) return photo;
   }
@@ -74,16 +84,46 @@ export function FramedPreview({ ratio, framing, children }: {
   framing: PhotoFraming;
   children: ReactNode;
 }) {
+  const sideways = framing.rotation % 180 !== 0;
+  const displayedRatio = sideways ? 1 / ratio : ratio;
   return (
     <div className="flex justify-center overflow-hidden rounded-xl bg-black ring-1 ring-white/10">
-      <div className="relative overflow-hidden" style={{ width: `min(100%, ${ratio * 36}vh)`, aspectRatio: ratio }}>
+      <div className="relative overflow-hidden" style={{ width: `min(100%, ${displayedRatio * 36}vh)`, aspectRatio: displayedRatio }}>
         <div className="absolute inset-0" style={{
           transform: `scale(${framing.zoom})`,
           transformOrigin: `${framing.x * 100}% ${framing.y * 100}%`,
         }}>
-          {children}
+          <div className="absolute left-1/2 top-1/2" style={{
+            width: sideways ? `${ratio * 100}%` : "100%",
+            height: sideways ? `${100 / ratio}%` : "100%",
+            transform: `translate(-50%, -50%) scaleX(${framing.mirrored ? -1 : 1}) rotate(${framing.rotation}deg)`,
+          }}>
+            {children}
+          </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+export function CameraImageControls({ framing, onChange, disabled, flash }: {
+  framing: PhotoFraming;
+  onChange: (framing: PhotoFraming) => void;
+  disabled?: boolean;
+  flash?: { enabled: boolean; busy?: boolean; onToggle: () => void };
+}) {
+  const button = "flex h-9 items-center gap-1.5 rounded-md bg-gray-800 px-2 text-xs font-medium text-white hover:bg-gray-700 disabled:opacity-40";
+  const rotate = (degrees: number) => onChange({ ...framing, rotation: (framing.rotation + degrees + 360) % 360, x: 0.5, y: 0.5 });
+  return (
+    <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Flash and photo orientation">
+      {flash && <button type="button" className={button} aria-pressed={flash.enabled} disabled={disabled || flash.busy}
+        onClick={flash.onToggle}><Zap size={15} /> Flash {flash.enabled ? "on" : "off"}</button>}
+      <button type="button" className={button} aria-label="Rotate photo left" disabled={disabled}
+        onClick={() => rotate(-90)}><RotateCcw size={15} /> Rotate left</button>
+      <button type="button" className={button} aria-label="Rotate photo right" disabled={disabled}
+        onClick={() => rotate(90)}><RotateCw size={15} /> Rotate right</button>
+      <button type="button" className={button} aria-pressed={framing.mirrored} disabled={disabled}
+        onClick={() => onChange({ ...framing, mirrored: !framing.mirrored, x: 1 - framing.x })}><FlipHorizontal2 size={15} /> Flip</button>
     </div>
   );
 }
@@ -119,7 +159,7 @@ export function FramingControls({ value, onChange, disabled }: {
   };
   const zoom = (amount: number) => {
     const next = Math.max(1, Math.min(4, amount));
-    onChange(next === 1 ? DEFAULT_FRAMING : { ...value, zoom: next });
+    onChange(next === 1 ? { ...value, zoom: 1, x: 0.5, y: 0.5 } : { ...value, zoom: next });
   };
   const canPan = !disabled && value.zoom > 1;
 
@@ -136,7 +176,7 @@ export function FramingControls({ value, onChange, disabled }: {
         <button type="button" className={button} title="Pan up" aria-label="Pan up" disabled={!canPan || value.y === 0} onClick={() => pan("y", -0.125)}><ArrowUp size={16} /></button>
         <button type="button" className={button} title="Pan down" aria-label="Pan down" disabled={!canPan || value.y === 1} onClick={() => pan("y", 0.125)}><ArrowDown size={16} /></button>
         <button type="button" className={button} title="Pan right" aria-label="Pan right" disabled={!canPan || value.x === 1} onClick={() => pan("x", 0.125)}><ArrowRight size={16} /></button>
-        <button type="button" className={button + " text-xs"} disabled={disabled || value.zoom === 1} onClick={() => onChange(DEFAULT_FRAMING)}>Reset</button>
+        <button type="button" className={button + " text-xs"} disabled={disabled || value.zoom === 1} onClick={() => zoom(1)}>Reset</button>
       </div>
       {value.zoom === 1 && <p className="w-full text-xs text-gray-400">Zoom in digitally to pan the frame.</p>}
     </div>

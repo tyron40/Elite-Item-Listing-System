@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { Camera, Check, ImagePlus, RefreshCw, Usb, X } from "lucide-react";
 import AndroidUsbCamera from "./AndroidUsbCamera";
-import { CameraZoomControls, cropPhoto, DEFAULT_FRAMING, FramedPreview, FramingControls, MAX_PHOTO_DETAILS, MAX_PRODUCT_PHOTOS, preparePhotoSelection } from "./PhotoFraming";
+import { CameraImageControls, CameraZoomControls, cropPhoto, DEFAULT_FRAMING, FramedPreview, FramingControls, MAX_PHOTO_DETAILS, MAX_PRODUCT_PHOTOS, preparePhotoSelection } from "./PhotoFraming";
 
 interface ImageCaptureProps {
   photos: string[];
@@ -13,9 +13,9 @@ interface ImageCaptureProps {
 }
 
 type CameraZoomRange = { min: number; max: number; step: number };
-type LensCapabilities = MediaTrackCapabilities & { zoom?: CameraZoomRange; focusMode?: string[] };
-type LensSettings = MediaTrackSettings & { zoom?: number };
-type LensConstraints = MediaTrackConstraintSet & { zoom?: number | boolean; focusMode?: string };
+type LensCapabilities = MediaTrackCapabilities & { zoom?: CameraZoomRange; focusMode?: string[]; torch?: boolean };
+type LensSettings = MediaTrackSettings & { zoom?: number; torch?: boolean };
+type LensConstraints = MediaTrackConstraintSet & { zoom?: number | boolean; focusMode?: string; torch?: boolean };
 
 type CameraQuality = "auto" | "480" | "720" | "1080";
 
@@ -48,6 +48,9 @@ export default function ImageCapture({ photos, setPhotos, details, onDetailsChan
   const [framing, setFraming] = useState(DEFAULT_FRAMING);
   const [cameraZoom, setCameraZoom] = useState<{ value: number; range: CameraZoomRange } | null>(null);
   const [adjustingFocus, setAdjustingFocus] = useState(false);
+  const [flashAvailable, setFlashAvailable] = useState(false);
+  const [flashOn, setFlashOn] = useState(false);
+  const [flashBusy, setFlashBusy] = useState(false);
   const focusTimer = useRef(0);
   const [frameRatio, setFrameRatio] = useState(4 / 3);
   const [uploading, setUploading] = useState(false);
@@ -83,6 +86,9 @@ export default function ImageCapture({ photos, setPhotos, details, onDetailsChan
     setResolution("");
     setFraming(DEFAULT_FRAMING);
     setCameraZoom(null);
+    setFlashAvailable(false);
+    setFlashOn(false);
+    setFlashBusy(false);
     setAdjustingFocus(false);
     setStarting(true);
     setError(null);
@@ -126,6 +132,7 @@ export default function ImageCapture({ photos, setPhotos, details, onDetailsChan
       const track = mediaStream.getVideoTracks()[0];
       const actualDevice = track?.getSettings().deviceId;
       const lens = track?.getCapabilities?.() as LensCapabilities | undefined;
+      setFlashAvailable(lens?.torch === true);
       if (track && lens?.zoom && lens.zoom.max > lens.zoom.min) {
         setCameraZoom({ value: (track.getSettings() as LensSettings).zoom ?? lens.zoom.min, range: lens.zoom });
       }
@@ -290,7 +297,7 @@ export default function ImageCapture({ photos, setPhotos, details, onDetailsChan
 
   const adjustCameraZoom = async (direction: -1 | 1) => {
     const track = streamRef.current?.getVideoTracks()[0];
-    if (!track || !cameraZoom || adjustingFocus) return;
+    if (!track || !cameraZoom || adjustingFocus || flashBusy) return;
     const request = requestRef.current;
     const { value, range } = cameraZoom;
     const step = range.step > 0 ? range.step : 0.01;
@@ -306,6 +313,7 @@ export default function ImageCapture({ photos, setPhotos, details, onDetailsChan
       await track.applyConstraints({ ...constraints, advanced: [
         { zoom } as LensConstraints,
         ...(mode ? [{ focusMode: mode } as LensConstraints] : []),
+        ...(flashOn ? [{ torch: true } as LensConstraints] : []),
       ] });
       if (request !== requestRef.current) return;
       const applied = (track.getSettings() as LensSettings).zoom;
@@ -321,6 +329,28 @@ export default function ImageCapture({ photos, setPhotos, details, onDetailsChan
     }
   };
 
+  const toggleFlash = async () => {
+    const track = streamRef.current?.getVideoTracks()[0];
+    if (!track || !flashAvailable || flashBusy || adjustingFocus) return;
+    const request = requestRef.current;
+    const next = !flashOn;
+    const constraints = track.getConstraints();
+    setFlashBusy(true);
+    try {
+      const advanced = (constraints.advanced ?? []).filter(item => !("torch" in item));
+      await track.applyConstraints({ ...constraints, advanced: [...advanced, { torch: next } as LensConstraints] });
+      if (request !== requestRef.current) return;
+      const applied = (track.getSettings() as LensSettings).torch;
+      if (applied !== next) throw new Error("Camera did not report the requested flash state.");
+      setFlashOn(applied);
+      setPhotoError("");
+    } catch {
+      if (request === requestRef.current) setPhotoError("The camera couldn't change its flash. Try the rear camera.");
+    } finally {
+      if (request === requestRef.current) setFlashBusy(false);
+    }
+  };
+
   const canAddPhoto = !uploading && !identifying && photos.length < MAX_PRODUCT_PHOTOS;
 
   const addPhoto = (photo: string) => {
@@ -331,7 +361,7 @@ export default function ImageCapture({ photos, setPhotos, details, onDetailsChan
   const handleCapture = () => {
     const video = videoRef.current;
     const canvas = previewMode === "compatible" ? previewRef.current : null;
-    if (!canAddPhoto || adjustingFocus || !video || !frameReady || greenFrame ||
+    if (!canAddPhoto || adjustingFocus || flashBusy || !video || !frameReady || greenFrame ||
       streamRef.current?.getVideoTracks()[0]?.readyState !== "live") return;
     try {
       addPhoto(cropPhoto(canvas || video, canvas?.width || video.videoWidth,
@@ -495,8 +525,10 @@ export default function ImageCapture({ photos, setPhotos, details, onDetailsChan
                 />
                 {previewMode === "compatible" && <canvas ref={previewRef} className="h-full w-full object-contain" />}
               </FramedPreview>
+              <CameraImageControls framing={framing} onChange={setFraming} disabled={!frameReady || greenFrame}
+                flash={flashAvailable ? { enabled: flashOn, busy: flashBusy || adjustingFocus, onToggle: () => void toggleFlash() } : undefined} />
               {cameraZoom && <CameraZoomControls zoom={cameraZoom.value} onZoom={direction => void adjustCameraZoom(direction)}
-                disabled={!frameReady || greenFrame || adjustingFocus} settling={adjustingFocus}
+                disabled={!frameReady || greenFrame || adjustingFocus || flashBusy} settling={adjustingFocus}
                 atMin={cameraZoom.value <= cameraZoom.range.min} atMax={cameraZoom.value >= cameraZoom.range.max} />}
               <FramingControls value={framing} onChange={setFraming} disabled={!frameReady || greenFrame} />
               {greenFrame && (
@@ -507,7 +539,7 @@ export default function ImageCapture({ photos, setPhotos, details, onDetailsChan
               <button
                 type="button"
                 onClick={handleCapture}
-                disabled={!canAddPhoto || starting || adjustingFocus || !frameReady || greenFrame}
+                disabled={!canAddPhoto || starting || adjustingFocus || flashBusy || !frameReady || greenFrame}
                 className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-gray-800 py-2.5 text-sm font-semibold text-white hover:bg-gray-700 disabled:opacity-40"
               >
                 <Camera className="h-4 w-4" /> Take Photo

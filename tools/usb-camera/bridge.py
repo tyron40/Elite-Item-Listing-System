@@ -143,7 +143,9 @@ class Camera:
         self.zoom = 1.0
         self.zoom_updates = 0
         self.zoom_condition = threading.Condition()
-        self.zoom_lock = threading.Lock()
+        self.control_lock = threading.Lock()
+        self.torch = False
+        self.torch_updates = 0
         self.thread = threading.Thread(target=self.work, daemon=True)
         self.thread.start()
 
@@ -167,7 +169,7 @@ class Camera:
             server = subprocess.Popen([ADB, *args], stdout=subprocess.PIPE,
                                       stderr=subprocess.STDOUT, creationflags=CREATE_FLAGS)
 
-            def read_zoom_updates():
+            def read_camera_updates():
                 for line in server.stdout:
                     match = re.search(rb"Set camera zoom: ([0-9]+(?:\.[0-9]+)?)", line)
                     if match:
@@ -175,8 +177,14 @@ class Camera:
                             self.zoom = float(match[1])
                             self.zoom_updates += 1
                             self.zoom_condition.notify_all()
+                    torch = re.search(rb"Turn camera torch (on|off)", line)
+                    if torch:
+                        with self.zoom_condition:
+                            self.torch = torch[1] == b"on"
+                            self.torch_updates += 1
+                            self.zoom_condition.notify_all()
 
-            threading.Thread(target=read_zoom_updates, daemon=True).start()
+            threading.Thread(target=read_camera_updates, daemon=True).start()
             deadline = time.monotonic() + 14
             first = b""
             while time.monotonic() < deadline and not self.stop_event.is_set():
@@ -297,8 +305,8 @@ class Camera:
 
     def adjust_zoom(self, direction):
         # These are the two empty camera zoom messages in scrcpy v4.0.
-        # No other scrcpy control messages are exposed to the website.
-        with self.zoom_lock, self.zoom_condition:
+        # The bridge only exposes camera zoom and torch messages.
+        with self.control_lock, self.zoom_condition:
             control = self.control_socket
             if not control or self.stop_event.is_set():
                 raise RuntimeError("The camera is not ready for zoom.")
@@ -311,6 +319,20 @@ class Camera:
             if self.stop_event.is_set() or self.zoom_updates < expected:
                 raise RuntimeError("This Android camera did not report a zoom update.")
             return {"zoom": self.zoom, "changed": abs(self.zoom - start) > 0.001}
+
+    def set_torch(self, enabled):
+        with self.control_lock, self.zoom_condition:
+            control = self.control_socket
+            if self.facing != "back" or not control or self.stop_event.is_set():
+                raise RuntimeError("Start the rear camera before using flash.")
+            expected = self.torch_updates + 1
+            control.sendall(bytes([18, int(enabled)]))
+            self.zoom_condition.wait_for(
+                lambda: self.torch_updates >= expected or self.stop_event.is_set(), timeout=1.2
+            )
+            if self.stop_event.is_set() or self.torch_updates < expected or self.torch != enabled:
+                raise RuntimeError("The phone did not confirm the flash request.")
+            return {"enabled": self.torch}
 
     def stop(self):
         self.stop_event.set()
@@ -407,6 +429,15 @@ class Handler(BaseHTTPRequestHandler):
                         camera.stop()
                         camera = None
                 return self.json(200, {"ok": True})
+            if self.path == "/torch":
+                enabled = data.get("enabled")
+                if not isinstance(enabled, bool):
+                    return self.json(400, {"error": "Choose flash on or off."})
+                with camera_lock:
+                    current = camera
+                if not current:
+                    return self.json(409, {"error": "Start the Android camera first."})
+                return self.json(200, current.set_torch(enabled))
             if self.path == "/zoom":
                 direction = data.get("direction")
                 if direction not in ("in", "out"):
@@ -426,7 +457,7 @@ class Handler(BaseHTTPRequestHandler):
                 if camera:
                     camera.stop()
                 camera = Camera(serial, facing, detail=data.get("detail") is not False)
-            return self.json(200, {"ok": True, "cameraZoom": True})
+            return self.json(200, {"ok": True, "cameraZoom": True, "cameraFlash": facing == "back"})
         except Exception as exc:
             self.json(503, {"error": str(exc)})
 

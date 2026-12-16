@@ -11,6 +11,9 @@ No separately installed Python, ADB, FFmpeg, DroidCam or Wi-Fi required.
 4. Open https://eliteitemlisting.pages.dev/ > Take Photo > Android USB Camera.
    Allow local network access, select the phone and press Start camera.
    Use Camera zoom for Android camera adjustments and Digital framing to pan.
+   Turn on Flash to use the rear camera's light while previewing. Selecting the
+   front camera or stopping the stream releases the light. Rotate and Flip
+   apply to both the camera preview and saved photos.
    Wait while focus adjusts before taking a photo. Camera zoom and focus depend
    on the phone and selected lens. Older companions only offer digital framing.
 
