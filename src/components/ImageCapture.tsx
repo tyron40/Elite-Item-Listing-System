@@ -1,10 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { Camera, Check, ImagePlus, RefreshCw, Usb, X } from "lucide-react";
 import AndroidUsbCamera from "./AndroidUsbCamera";
-import { cropPhoto, DEFAULT_FRAMING, FramedPreview, FramingControls, MAX_PRODUCT_PHOTOS, preparePhotoUpload } from "./PhotoFraming";
+import { cropPhoto, DEFAULT_FRAMING, FramedPreview, FramingControls, MAX_PHOTO_DETAILS, MAX_PRODUCT_PHOTOS, preparePhotoSelection } from "./PhotoFraming";
 
 interface ImageCaptureProps {
-  onCapture: (photos: string[]) => Promise<void>;
+  photos: string[];
+  setPhotos: Dispatch<SetStateAction<string[]>>;
+  details: string;
+  onDetailsChange: (details: string) => void;
+  onCapture: (photos: string[], details: string) => Promise<void>;
   onClose: () => void;
 }
 
@@ -32,10 +36,9 @@ function isGreenFrame(ctx: CanvasRenderingContext2D, width: number, height: numb
   return green / (width * height) > 0.985 && max - min < 25;
 }
 
-export default function ImageCapture({ onCapture, onClose }: ImageCaptureProps) {
+export default function ImageCapture({ photos, setPhotos, details, onDetailsChange, onCapture, onClose }: ImageCaptureProps) {
   const [error, setError] = useState<string | null>(null);
   const [stream, setStream] = useState<MediaStream | null>(null);
-  const [photos, setPhotos] = useState<string[]>([]);
   const [photoError, setPhotoError] = useState("");
   const [framing, setFraming] = useState(DEFAULT_FRAMING);
   const [frameRatio, setFrameRatio] = useState(4 / 3);
@@ -280,19 +283,9 @@ export default function ImageCapture({ onCapture, onClose }: ImageCaptureProps) 
     if (!files.length || !canAddPhoto) return;
     setUploading(true);
     setPhotoError("");
-    const remaining = MAX_PRODUCT_PHOTOS - photos.length;
-    const accepted: string[] = [];
-    const errors: string[] = [];
-    for (const file of files.slice(0, remaining)) {
-      try {
-        accepted.push(await preparePhotoUpload(file));
-      } catch (error) {
-        errors.push(`${file.name}: ${error instanceof Error ? error.message : "Couldn't open image."}`);
-      }
-    }
-    setPhotos(previous => [...previous, ...accepted].slice(0, MAX_PRODUCT_PHOTOS));
-    if (files.length > remaining) errors.push(`Only ${remaining} more photo${remaining === 1 ? "" : "s"} fit in this lookup.`);
-    setPhotoError(errors.join(" "));
+    const selected = await preparePhotoSelection(files, photos.length);
+    setPhotos(previous => [...previous, ...selected.photos].slice(0, MAX_PRODUCT_PHOTOS));
+    setPhotoError(selected.error);
     setUploading(false);
   };
 
@@ -300,7 +293,7 @@ export default function ImageCapture({ onCapture, onClose }: ImageCaptureProps) 
     setIdentifying(true);
     setPhotoError("");
     try {
-      await onCapture(photos);
+      await onCapture(photos, details);
     } catch (error) {
       setPhotoError(error instanceof Error ? error.message : "Couldn't identify the item. Try another photo.");
     } finally {
@@ -321,12 +314,25 @@ export default function ImageCapture({ onCapture, onClose }: ImageCaptureProps) 
             <button
               onClick={onClose}
               aria-label="Close photo lookup"
-              disabled={identifying}
+              disabled={identifying || uploading}
               className="rounded-lg p-1.5 text-gray-400 transition hover:bg-gray-800 hover:text-white"
             >
               <X className="h-5 w-5" />
             </button>
           </div>
+
+          <label className="mb-3 block text-sm font-medium text-gray-200">
+            Product details <span className="font-normal text-gray-400">(optional)</span>
+            <textarea
+              value={details.slice(0, MAX_PHOTO_DETAILS)}
+              onChange={event => onDetailsChange(event.target.value)}
+              maxLength={MAX_PHOTO_DETAILS}
+              disabled={identifying}
+              rows={2}
+              placeholder="Brand, model number, label text, or anything the photos don't show"
+              className="mt-1 block w-full rounded-lg border border-gray-700 bg-gray-800 px-3 py-2 text-sm text-white placeholder:text-gray-400"
+            />
+          </label>
 
           {usbMode ? (
             <AndroidUsbCamera

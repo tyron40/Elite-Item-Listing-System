@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { Search, ScanLine, Loader2, AlertCircle, PackageSearch, History as HistoryIcon, X, RefreshCw, Camera, Tag, BookOpen, Settings as SettingsIcon, ArrowRight, TrendingUp, Award, FileText, LogOut, Users, ChevronDown, Menu, MessageSquare, LayoutTemplate, Home, Usb } from "lucide-react";
+import { Search, ScanLine, Loader2, AlertCircle, PackageSearch, History as HistoryIcon, X, RefreshCw, Camera, ImagePlus, Tag, BookOpen, Settings as SettingsIcon, ArrowRight, TrendingUp, Award, FileText, LogOut, Users, ChevronDown, Menu, MessageSquare, LayoutTemplate, Home, Usb } from "lucide-react";
 import { BrowserMultiFormatReader } from "@zxing/browser";
 import { BarcodeFormat, DecodeHintType } from "@zxing/library";
 import { supabase, type ProductResult, type SearchRecord } from "@/lib/supabase";
@@ -12,6 +12,7 @@ import BarcodeScanner from "@/components/BarcodeScanner";
 import ProductResults from "@/components/ProductResults";
 import HistoryList from "@/components/HistoryList";
 import ImageCapture from "@/components/ImageCapture";
+import { MAX_PHOTO_DETAILS, MAX_PRODUCT_PHOTOS, preparePhotoSelection } from "@/components/PhotoFraming";
 import PrintLabels from "@/components/PrintLabels";
 import TrainingMaterials from "@/components/TrainingMaterials";
 import SettingsPanel from "@/components/SettingsPanel";
@@ -68,10 +69,14 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
   const [result, setResult] = useState<ProductResult | null>(null);
   const [showScanner, setShowScanner] = useState(false);
   const [showImageCapture, setShowImageCapture] = useState(false);
+  const [draftPhotos, setDraftPhotos] = useState<string[]>([]);
+  const [attachingPhotos, setAttachingPhotos] = useState(false);
+  const [attachmentError, setAttachmentError] = useState("");
+  const photoInputRef = useRef<HTMLInputElement>(null);
   const [history, setHistory] = useState<SearchRecord[]>([]);
   const [showHistory, setShowHistory] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const lastPhotoSearch = useRef<{ images: string[]; photoBarcodes: string[] } | null>(null);
+  const lastPhotoSearch = useRef<{ images: string[]; photoBarcodes: string[]; photoDetails: string } | null>(null);
   const [lastQuery, setLastQuery] = useState<{ query: string; type: QueryType } | null>(null);
   const [page, setPage] = useState<Page>(() => window.location.hash === "#recovery" ? "recovery" : "home");
   useEffect(() => {
@@ -155,10 +160,11 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
     }
   };
 
-  const handleImageSearch = async (images: string[], isRefresh = false) => {
+  const handleImageSearch = async (images: string[], details: string, isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
     setError(null);
     try {
+      const photoDetails = details.trim().slice(0, MAX_PHOTO_DETAILS);
       const photoBarcodes = isRefresh && lastPhotoSearch.current
         ? lastPhotoSearch.current.photoBarcodes
         : await scanProductBarcodes(images);
@@ -166,7 +172,7 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
       const response = await fetch(apiUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}` },
-        body: JSON.stringify({ images, photoBarcodes, customSites: searchSources, priceLimit }),
+        body: JSON.stringify({ images, photoBarcodes, photoDetails, customSites: searchSources, priceLimit }),
         signal: AbortSignal.timeout(140_000),
       });
       const data = await response.json().catch(() => null) as (ProductResult & { error?: string }) | null;
@@ -175,7 +181,11 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
       }
       setShowImageCapture(false);
       setResult(data);
-      lastPhotoSearch.current = { images, photoBarcodes };
+      lastPhotoSearch.current = { images, photoBarcodes, photoDetails };
+      if (!isRefresh) {
+        setDraftPhotos([]);
+        setAttachmentError("");
+      }
       setLastQuery(null);
       await supabase.from("searches").insert({ query: "[Photo] " + data.title, query_type: "image", result: data });
       fetchHistory();
@@ -187,15 +197,55 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => { e.preventDefault(); handleSearch(query, queryType); };
+  const attachImages = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = "";
+    if (!files.length || attachingPhotos || loading) return;
+    setAttachingPhotos(true);
+    setAttachmentError("");
+    try {
+      const selected = await preparePhotoSelection(files, draftPhotos.length);
+      setDraftPhotos(previous => [...previous, ...selected.photos].slice(0, MAX_PRODUCT_PHOTOS));
+      setAttachmentError(selected.error);
+    } finally {
+      setAttachingPhotos(false);
+    }
+  };
+
+  const submitCombinedSearch = async (details: string) => {
+    setLoading(true);
+    try {
+      await handleImageSearch(draftPhotos, details);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Couldn't finish the photo search.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSubmit = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (loading || attachingPhotos) return;
+    if (draftPhotos.length) void submitCombinedSearch(query);
+    else void handleSearch(query, queryType);
+  };
   const handleRefresh = () => {
-    if (lastPhotoSearch.current) void handleImageSearch(lastPhotoSearch.current.images, true);
+    const previous = lastPhotoSearch.current;
+    if (previous) void handleImageSearch(previous.images, previous.photoDetails, true);
     else if (result?.photoMatch) setShowImageCapture(true);
     else if (lastQuery) void handleSearch(lastQuery.query, lastQuery.type, true);
   };
-  const handleBarcodeDetected = (code: string) => { setShowScanner(false); setQuery(code); setQueryType("barcode"); handleSearch(code, "barcode"); };
+  const handleBarcodeDetected = (code: string) => {
+    setShowScanner(false);
+    setQuery(code);
+    setQueryType("barcode");
+    if (draftPhotos.length) void submitCombinedSearch(code);
+    else void handleSearch(code, "barcode");
+  };
   const handleSelectHistory = (record: SearchRecord) => {
     setShowHistory(false);
+    setDraftPhotos([]);
+    setAttachmentError("");
     setQuery(record.query);
     const type = record.query_type === "barcode" ? "barcode" : "model";
     setQueryType(type);
@@ -338,22 +388,49 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
               <div className="relative flex-1">
                 <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
                 <input type="text" value={query} onChange={(e) => setQuery(e.target.value)}
-                  placeholder={queryType === "model" ? "Enter model number..." : "Enter or scan barcode..."}
+                  placeholder={queryType === "model" ? "Enter product details or model number…" : "Enter or scan barcode…"}
+                  aria-label="Product search details"
                   className="w-full rounded-xl border border-gray-200 bg-gray-50 py-2.5 pl-10 pr-4 text-sm text-gray-800 placeholder-gray-400 outline-none transition focus:border-emerald-400 focus:bg-white focus:ring-2 focus:ring-emerald-100" />
               </div>
-              <div className="flex gap-2">
-                <button type="button" onClick={() => setShowImageCapture(true)}
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={() => photoInputRef.current?.click()}
+                  disabled={loading || attachingPhotos || draftPhotos.length >= MAX_PRODUCT_PHOTOS}
+                  className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-sm font-medium text-gray-800 hover:bg-gray-50 disabled:opacity-50 sm:flex-none">
+                  <ImagePlus className="h-4 w-4" /> {attachingPhotos ? "Adding…" : "Attach Images"}
+                </button>
+                <input ref={photoInputRef} type="file" accept="image/*" multiple className="hidden" onChange={attachImages} />
+                <button type="button" disabled={loading || attachingPhotos} onClick={() => setShowImageCapture(true)}
                   className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-gray-900 px-3 py-2.5 text-sm font-medium text-white transition hover:bg-gray-800 sm:flex-none"
-                  title="Identify by photo">
+                  title="Take photos and add product details">
                   <Camera className="h-4 w-4" /><span>Photo</span>
                 </button>
-                <button type="button" onClick={() => setShowScanner(true)}
+                <button type="button" disabled={loading || attachingPhotos} onClick={() => setShowScanner(true)}
                   className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-gray-900 px-3 py-2.5 text-sm font-medium text-white transition hover:bg-gray-800 sm:flex-none"
                   title="Scan barcode">
                   <ScanLine className="h-4 w-4" /><span>Scan</span>
                 </button>
               </div>
             </div>
+            {draftPhotos.length > 0 && (
+              <div aria-label="Attached product photos">
+                <p className="mb-2 text-xs font-medium text-gray-600" aria-live="polite">
+                  {draftPhotos.length} / {MAX_PRODUCT_PHOTOS} photos attached. Search will use the photos and your text together.
+                </p>
+                <ul className="flex flex-wrap gap-2">
+                  {draftPhotos.map((photo, index) => (
+                    <li key={index} className="relative h-16 w-16 overflow-hidden rounded-lg border border-gray-200 bg-gray-50">
+                      <img src={photo} alt={`Attached product photo ${index + 1}`} className="h-full w-full object-contain" />
+                      <button type="button" disabled={loading} aria-label={`Remove attached photo ${index + 1}`}
+                        onClick={() => setDraftPhotos(previous => previous.filter((_, i) => i !== index))}
+                        className="absolute right-0 top-0 rounded-bl-md bg-gray-900/80 p-1 text-white">
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {attachmentError && <p role="alert" className="text-sm text-red-700">{attachmentError}</p>}
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
               <button type="button" onClick={() => setQueryType("model")}
                 className={`flex-1 rounded-lg py-2 text-sm font-medium transition ${queryType === "model" ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200" : "bg-gray-50 text-gray-500 hover:bg-gray-100"}`}>
@@ -363,7 +440,7 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
                 className={`flex-1 rounded-lg py-2 text-sm font-medium transition ${queryType === "barcode" ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200" : "bg-gray-50 text-gray-500 hover:bg-gray-100"}`}>
                 Barcode
               </button>
-              <button type="submit" disabled={loading || !query.trim()}
+              <button type="submit" disabled={loading || attachingPhotos || (!query.trim() && !draftPhotos.length)}
                 className="flex items-center justify-center gap-2 rounded-lg bg-emerald-600 px-5 py-2 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50">
                 {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />} Search
               </button>
@@ -420,7 +497,14 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
       </main>
 
       {showScanner && <BarcodeScanner onDetected={handleBarcodeDetected} onClose={() => setShowScanner(false)} />}
-      {showImageCapture && <ImageCapture onCapture={handleImageSearch} onClose={() => setShowImageCapture(false)} />}
+      {showImageCapture && <ImageCapture
+        photos={draftPhotos}
+        setPhotos={setDraftPhotos}
+        details={query}
+        onDetailsChange={setQuery}
+        onCapture={handleImageSearch}
+        onClose={() => setShowImageCapture(false)}
+      />}
       {showSettings && <SettingsPanel onClose={() => { setShowSettings(false); fetchSettings(); }} />}
     </div>
   );

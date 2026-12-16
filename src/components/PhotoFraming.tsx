@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Minus, Plus } from "lucide-react";
 
 export const MAX_PRODUCT_PHOTOS = 6;
+export const MAX_PHOTO_DETAILS = 500;
 const MAX_PHOTO_LENGTH = 750_000;
 export const DEFAULT_FRAMING = { zoom: 1, x: 0.5, y: 0.5 };
 
@@ -48,6 +49,23 @@ export async function preparePhotoUpload(file: File) {
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+export async function preparePhotoSelection(files: File[], currentCount: number) {
+  const remaining = Math.max(0, MAX_PRODUCT_PHOTOS - currentCount);
+  const photos: string[] = [];
+  const errors: string[] = [];
+  for (const file of files.slice(0, remaining)) {
+    try {
+      photos.push(await preparePhotoUpload(file));
+    } catch (error) {
+      errors.push(`${file.name}: ${error instanceof Error ? error.message : "Couldn't open image."}`);
+    }
+  }
+  if (files.length > remaining) {
+    errors.push(`Up to ${MAX_PRODUCT_PHOTOS} photos fit in one lookup.`);
+  }
+  return { photos, error: errors.join(" ") };
 }
 
 export function FramedPreview({ ratio, framing, children }: {
