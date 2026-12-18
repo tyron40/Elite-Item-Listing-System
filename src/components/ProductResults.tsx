@@ -329,6 +329,12 @@ export default function ProductResults({
                     target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-emerald-700 hover:underline">
                     <ExternalLink className="h-3.5 w-3.5" />Search {source.name}
                   </a>
+                  {source.candidateUrl && (source.status === "no-match" || source.status === "unavailable") && (
+                    <a href={source.candidateUrl} target="_blank" rel="noopener noreferrer"
+                      className="text-xs font-medium text-emerald-800 underline">
+                      Open product page lead
+                    </a>
+                  )}
                   <span className="text-xs text-gray-600">
                     {{ priced: "Verified price", matched: "Product link verified", "no-match": "Listing not verified", similar: "Similar listings found",
                       unavailable: "Search unavailable", "needs-id": "Needs a clearer view or description", "cross-check": "Open to cross-check" }[source.status]}

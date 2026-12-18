@@ -40,6 +40,7 @@ export interface ProductResult {
   sourceChecks?: Array<{
     name: string;
     url: string;
+    candidateUrl?: string;
     status: "priced" | "matched" | "no-match" | "similar" | "needs-id" | "unavailable" | "cross-check";
   }>;
 }
