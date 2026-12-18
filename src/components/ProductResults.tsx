@@ -263,7 +263,7 @@ export default function ProductResults({
           <div className="mb-1 flex items-center justify-between">
             <div className="flex items-center gap-2 text-sm font-medium text-gray-500">
               <TrendingUp className="h-4 w-4" />
-              Highest Price Found
+              Highest Verified Price
               {result.priceCondition && <span className="rounded bg-gray-100 px-1.5 py-0.5 text-xs capitalize text-gray-600">{result.priceCondition}</span>}
             </div>
             {hasPrice && <CopyButton
@@ -272,7 +272,7 @@ export default function ProductResults({
             />}
           </div>
           <p className="text-2xl font-bold text-gray-900">
-            {hasPrice ? formatPrice(result.highestPrice) : "Unavailable"}
+            {hasPrice ? formatPrice(result.highestPrice) : "Not verified"}
           </p>
           {result.highestPriceSourceUrl && (
             <a
@@ -301,7 +301,7 @@ export default function ProductResults({
             />}
           </div>
           <p className="text-2xl font-bold text-emerald-700">
-            {hasPrice ? formatPrice(result.finalPrice) : "Unavailable"}
+            {hasPrice ? formatPrice(result.finalPrice) : "Awaiting verified price"}
           </p>
         </div>
       </div>
@@ -336,8 +336,8 @@ export default function ProductResults({
                     </a>
                   )}
                   <span className="text-xs text-gray-600">
-                    {{ priced: "Verified price", matched: "Product link verified", "no-match": "Listing not verified", similar: "Similar listings found",
-                      unavailable: "Search unavailable", "needs-id": "Needs a clearer view or description", "cross-check": "Open to cross-check" }[source.status]}
+                    {{ priced: "Verified price", matched: "Listing found · price unverified", "no-match": "Couldn’t verify a listing", similar: "Similar listings found",
+                      unavailable: "Store check incomplete", "needs-id": "Needs a clearer view or description", "cross-check": "Open to cross-check" }[source.status]}
                   </span>
                 </li>
               ))}
