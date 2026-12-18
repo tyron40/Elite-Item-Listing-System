@@ -3,6 +3,9 @@ import { Clipboard, Download, ExternalLink } from "lucide-react";
 import type { ProductResult } from "@/lib/supabase";
 import { formatListingResults, formatWhatnotDescription } from "@/lib/formatListingResults";
 
+const HELPER_VERSION = "2.2.0";
+const AUCTION_PRICE_THRESHOLD = 400;
+
 export default function WhatnotDraftButton({ result, photos }: { result: ProductResult; photos: string[] }) {
   const pending = useRef<{ id: string; timer: number } | null>(null);
   const [message, setMessage] = useState("");
@@ -18,6 +21,11 @@ export default function WhatnotDraftButton({ result, photos }: { result: Product
   const [quantity, setQuantity] = useState("1");
   const [saleFormat, setSaleFormat] = useState("Buy It Now");
   const [saveDraft, setSaveDraft] = useState(true);
+  const isAuction = saleFormat === "Auction";
+  const outdatedHelper = /^(?:[01]\.|2\.[01](?:\.|$))/.test(helperVersion);
+  const hasVerifiedPrice = result.photoMatch !== "family" && result.highestPrice > 0;
+  const draftPrice = !hasVerifiedPrice ? null
+    : isAuction && result.highestPrice < AUCTION_PRICE_THRESHOLD ? 1 : result.finalPrice;
 
   useEffect(() => {
     const ping = crypto.randomUUID();
@@ -58,14 +66,14 @@ export default function WhatnotDraftButton({ result, photos }: { result: Product
   };
 
   const openDraft = () => {
-    if (pending.current) return;
+    if (pending.current || (isAuction && outdatedHelper)) return;
     const id = crypto.randomUUID();
     setOpening(true);
     setMessage("");
     const timer = window.setTimeout(() => {
       pending.current = null;
       setOpening(false);
-      setMessage("No reply from the helper. Update to version 2.1, enable its site access, and reload Elite. You can open Whatnot manually below.");
+      setMessage(`No reply from the helper. Update to version ${HELPER_VERSION}, enable its site access, and reload Elite.`);
     }, 6500);
     pending.current = { id, timer };
     window.postMessage({
@@ -75,7 +83,7 @@ export default function WhatnotDraftButton({ result, photos }: { result: Product
         title: result.title,
         description: formatWhatnotDescription(result.specs),
         fullResults,
-        price: result.photoMatch === "family" || !result.highestPrice ? null : result.finalPrice,
+        price: draftPrice,
         photos,
         category: category.trim(),
         condition: condition.trim(),
@@ -95,7 +103,7 @@ export default function WhatnotDraftButton({ result, photos }: { result: Product
           className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50">
           <ExternalLink className="h-4 w-4" /> {opening ? "Opening Whatnot…" : "Send to Whatnot"}
         </button>
-        <a href={import.meta.env.BASE_URL + "whatnot/Elite-Whatnot-Draft-Helper.zip?v=2.1"} download
+        <a href={import.meta.env.BASE_URL + `whatnot/Elite-Whatnot-Draft-Helper.zip?v=${HELPER_VERSION}`} download
           className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-700 hover:underline">
           <Download className="h-4 w-4" /> Download Chrome / Edge helper
         </a>
@@ -108,8 +116,11 @@ export default function WhatnotDraftButton({ result, photos }: { result: Product
       </div>
       {editing && (
         <div className="mt-3 space-y-3 rounded-lg border border-gray-200 bg-gray-50 p-3">
-          <p className="text-sm text-gray-700">Use the names shown in your Whatnot menus. Leave any unknown fields blank.</p>
-          <p className="text-xs text-gray-600" role="status">{helperVersion ? `Helper connected · ${helperVersion}` : "Helper not detected yet. Update it, allow site access on Elite and Whatnot, then reload this page."}</p>
+          <p className="text-sm text-gray-700">Use the names shown in Whatnot. For nested categories, enter the path with &gt; between levels.</p>
+          <p className="text-xs text-gray-600" role="status">{outdatedHelper
+            ? `Helper ${helperVersion} is out of date. Install ${HELPER_VERSION} to fill auction drafts.`
+            : helperVersion ? `Helper connected · ${helperVersion}`
+              : "Helper not detected yet. Update it, allow site access on Elite and Whatnot, then reload this page."}</p>
           <div className="grid gap-2 sm:grid-cols-2">
             <label className="text-xs font-medium text-gray-700">Category
               <input className="mt-1 w-full rounded border border-gray-300 px-2 py-1.5" value={category} maxLength={100} onChange={event => setCategory(event.target.value)} />
@@ -129,11 +140,16 @@ export default function WhatnotDraftButton({ result, photos }: { result: Product
               </select>
             </label>
           </div>
+          {isAuction && <p className="text-sm text-gray-700">
+            {draftPrice === null
+              ? "Set the starting bid in Whatnot when Elite has no verified price."
+              : `Starting bid ${draftPrice.toLocaleString("en-US", { style: "currency", currency: "USD" })} · ${result.highestPrice < AUCTION_PRICE_THRESHOLD ? "Highest price found is under $400" : "Elite final price for an item valued at $400 or more"}`}
+          </p>}
           <label className="flex items-center gap-2 text-xs text-gray-700">
             <input type="checkbox" checked={saveDraft} onChange={event => setSaveDraft(event.target.checked)} />
             Save a private draft automatically when all supplied details match
           </label>
-          <button type="button" onClick={openDraft} disabled={opening || !Number.isInteger(Number(quantity)) || Number(quantity) < 1 || Number(quantity) > 9999}
+          <button type="button" onClick={openDraft} disabled={opening || (isAuction && outdatedHelper) || !Number.isInteger(Number(quantity)) || Number(quantity) < 1 || Number(quantity) > 9999}
             className="rounded-md bg-gray-900 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">
             {opening ? "Opening Whatnot…" : "Open Whatnot and Fill"}
           </button>

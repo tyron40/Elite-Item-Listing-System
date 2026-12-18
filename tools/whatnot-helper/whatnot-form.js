@@ -8,12 +8,22 @@
       getComputedStyle(element).visibility !== "hidden";
   }
 
+  function labelText(label) {
+    if (!label) return "";
+    const copy = label.cloneNode(true);
+    copy.querySelectorAll("input,select,textarea,button,[role='combobox']").forEach(control => control.remove());
+    return copy.textContent;
+  }
+
   function fieldNames(field) {
     const referenced = (field.getAttribute("aria-labelledby") || "").split(/\s+/)
-      .map(id => document.getElementById(id)?.textContent || "").join(" ");
+      .map(id => labelText(document.getElementById(id))).join(" ");
     return [
-      field.getAttribute("aria-label"), referenced, ...Array.from(field.labels || [], label => label.textContent),
-      field.getAttribute("placeholder"), field.name, field.id,
+      field.getAttribute("aria-label"), referenced, ...Array.from(field.labels || [], labelText),
+      field.getAttribute("placeholder"), field.getAttribute("data-placeholder"), field.getAttribute("data-testid"),
+      field.closest("fieldset")?.querySelector(":scope > legend")?.textContent,
+      field.previousElementSibling?.matches("label,[data-slot='label']") ? field.previousElementSibling.textContent : "",
+      labelText(field.closest("label")), field.name, field.id,
     ].map(normalize).filter(Boolean);
   }
 
@@ -26,10 +36,27 @@
 
   const titleNames = ["title", "product title", "listing title", "product name", "enter a title", "enter product title", "item title"];
   const descriptionNames = ["description", "product description", "listing description", "item description", "enter a description"];
+  const categoryNames = ["category", "categories", "product category", "select category", "select a category", "choose a category", "choose category", "category selector"];
+  const conditionNames = ["condition", "item condition", "product condition", "select condition", "select a condition", "choose a condition", "choose condition"];
+  const formatNames = ["format", "sale format", "selling format", "listing format", "listing type", "sale type", "selling type"];
+  const auctionPriceNames = ["starting bid", "start bid", "auction price", "starting price", "auction starting bid", "auction starting price", "minimum bid"];
+  const fixedPriceNames = ["price", "listing price", "buy it now price", "bin price"];
+  const selectors = "select,[role='combobox'],button,[role='button'],[aria-haspopup='listbox'],[aria-haspopup='dialog'],[role='radiogroup']";
+  const isEnabled = element => visible(element) && !element.disabled && element.getAttribute("aria-disabled") !== "true";
+  const labels = element => [...fieldNames(element), normalize(element.textContent)];
+
+  function choiceControl(scope, names) {
+    const matching = Array.from(scope.querySelectorAll(selectors)).filter(control =>
+      isEnabled(control) && (fieldNames(control).some(name => names.includes(name)) ||
+        (control.matches("button,[role='button']") && names.includes(normalize(control.textContent)))));
+    const semantic = matching.filter(control => control.matches("select,[role='combobox'],[role='radiogroup'],[aria-haspopup]"));
+    if (semantic.length === 1) return semantic[0];
+    return matching.length === 1 ? matching[0] : null;
+  }
 
   function createScope() {
-    const routes = /^\/dashboard\/inventory\/(?:new|create)(?:\/|$)/;
-    const heading = /^(create|add) (a )?(new )?(product|listing)$|^new (product|listing)$/;
+    const routes = /^\/dashboard\/inventory\/(?:new|create|draft)(?:\/|$)/;
+    const heading = /^(create|add) (a )?(new )?(product|listing)$|^(new|draft) (product|listing)$/;
     const candidates = Array.from(document.querySelectorAll("[role='dialog'], dialog[open], main, [role='main']"))
       .filter(visible);
     if (routes.test(location.pathname)) candidates.push(document);
@@ -38,19 +65,18 @@
         Array.from(candidate.querySelectorAll("h1,h2,h3,[role='heading']")).some(
           element => visible(element) && heading.test(normalize(element.textContent)));
       if (!isNewForm) continue;
-      const categoryControl = Array.from(candidate.querySelectorAll("select,[role='combobox'],button[aria-haspopup='listbox']"))
-        .some(element => visible(element) && fieldNames(element).some(name =>
-          ["category", "product category", "select category"].includes(name)));
-      if (field(candidate, titleNames) || categoryControl) return candidate;
+      if (field(candidate, titleNames) || choiceControl(candidate, categoryNames)) return candidate;
     }
     return null;
   }
 
-  function setText(input, value) {
+  function setText(input, value, replaceExisting = false) {
     if (!input || !value) return "not found";
     const current = input.isContentEditable ? input.textContent : input.value;
-    if (current?.trim() === value) return "filled";
-    if (current?.trim()) return "kept existing value";
+    const matches = actual => actual?.trim() === value ||
+      ((replaceExisting || input.type === "number") && /^\d+(?:\.\d+)?$/.test(actual?.trim() || "") && Number(actual) === Number(value));
+    if (matches(current)) return "filled";
+    if (current?.trim() && !replaceExisting) return "kept existing value";
     if (input.maxLength > 0 && value.length > input.maxLength) return "too long for this field";
     if (input.isContentEditable) {
       input.textContent = value;
@@ -60,7 +86,7 @@
     }
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
-    return "filled";
+    return matches(input.isContentEditable ? input.textContent : input.value) ? "filled" : "check entered value";
   }
 
   function imageFiles(photos) {
@@ -127,65 +153,139 @@
     return waitFor(createScope, 8000);
   }
 
-  async function choose(scope, names, target) {
+  const selected = option => option.checked || ["aria-checked", "aria-selected", "aria-pressed"]
+    .some(attribute => option.getAttribute(attribute) === "true") ||
+    ["active", "checked", "on", "selected"].includes(option.dataset.state);
+
+  function choiceOption(scope, wanted, selector) {
+    const matches = Array.from(scope.querySelectorAll(selector)).filter(option =>
+      isEnabled(option) && labels(option).some(label => wanted.includes(label)));
+    const controls = new Set(matches.map(option => option.control || option));
+    return controls.size === 1 ? matches[0] : null;
+  }
+
+  const popupSelector = '[role="listbox"],[role="menu"],[role="dialog"],dialog[open]';
+  const menuOptionSelector = '[role="option"],[role="menuitem"],[role="menuitemradio"],[role="treeitem"],button,[role="button"]';
+
+  async function choose(names, target, nested = false) {
     if (!target) return "enter manually";
-    const wanted = normalize(target);
-    const controls = Array.from(scope.querySelectorAll(
-      "select, [role='combobox'], button[aria-haspopup='listbox'], [role='radiogroup']"
-    )).filter(control => visible(control) && !control.disabled &&
-      control.getAttribute("aria-disabled") !== "true" && fieldNames(control).some(name => names.includes(name)));
-    if (controls.length !== 1) return "select manually";
-    const control = controls[0];
+    const path = (nested ? target.split(">") : [target]).map(normalize).filter(Boolean);
+    if (!path.length) return "enter manually";
+    const last = path.at(-1);
+    const control = await waitFor(() => {
+      const scope = createScope();
+      return scope && choiceControl(scope, names);
+    }, 2000);
+    if (!control) return "select manually";
+    const wanted = [last];
 
     if (control instanceof HTMLSelectElement) {
-      const options = Array.from(control.options).filter(option => !option.disabled && normalize(option.textContent) === wanted);
+      const options = Array.from(control.options).filter(option => !option.disabled &&
+        [last, path.join(" > ")].includes(normalize(option.textContent)));
       if (options.length !== 1 || !options[0].value) return "option not found";
       if (control.value === options[0].value) return "filled";
       Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(control, options[0].value);
       control.dispatchEvent(new Event("input", { bubbles: true }));
       control.dispatchEvent(new Event("change", { bubbles: true }));
-      await pause(100);
-      return control.value === options[0].value ? "filled" : "check selected option";
+      return await waitFor(() => {
+        const scope = createScope();
+        const current = scope && choiceControl(scope, names);
+        return current?.value === options[0].value;
+      }, 900) ? "filled" : "check selected option";
     }
 
     if (control.getAttribute("role") === "radiogroup") {
-      const options = Array.from(control.querySelectorAll('[role="radio"],input[type="radio"]'))
-        .filter(option => visible(option) && !option.disabled && option.getAttribute("aria-disabled") !== "true" &&
-          [...fieldNames(option), normalize(option.textContent)].includes(wanted));
-      if (options.length !== 1) return "option not found";
-      if (!options[0].checked && options[0].getAttribute("aria-checked") !== "true") options[0].click();
-      await pause(100);
-      return options[0].checked || options[0].getAttribute("aria-checked") === "true" ? "filled" : "check selected option";
+      const option = choiceOption(control, wanted, '[role="radio"],input[type="radio"],label');
+      if (!option) return "option not found";
+      if (!selected(option)) option.click();
+      return await waitFor(() => {
+        const scope = createScope();
+        const group = scope && choiceControl(scope, names);
+        const current = group && choiceOption(group, wanted, '[role="radio"],input[type="radio"],label');
+        return current && selected(current.control || current);
+      }, 900) ? "filled" : "check selected option";
     }
 
-    if ([normalize(control.textContent), normalize(control.value)].includes(wanted)) return "filled";
-    control.click();
-    const option = await waitFor(() => {
+    const showsTarget = element => {
+      const displayed = [normalize(element?.textContent), normalize(element?.value),
+        normalize(element?.getAttribute("aria-valuetext"))];
+      return displayed.some(value => value === last || value === path.join(" > ") ||
+        names.some(name => value === `${name} ${last}`));
+    };
+    if (showsTarget(control)) return "filled";
+    const openBefore = new Set(Array.from(document.querySelectorAll(popupSelector)).filter(visible));
+    const findMenus = () => {
       const listId = control.getAttribute("aria-controls") || control.getAttribute("aria-owns");
       const list = listId && document.getElementById(listId);
-      const menus = list ? [list] : Array.from(document.querySelectorAll('[role="listbox"]')).filter(visible);
-      if (menus.length !== 1 || !visible(menus[0])) return null;
-      const matches = Array.from(menus[0].querySelectorAll('[role="option"]')).filter(element =>
-        visible(element) && element.getAttribute("aria-disabled") !== "true" &&
-        normalize(element.textContent) === wanted);
-      return matches.length === 1 ? matches[0] : null;
-    }, 1500);
-    if (!option) {
-      control.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-      return "option not found";
+      if (list && visible(list)) return [list];
+      const visibleMenus = Array.from(document.querySelectorAll(popupSelector)).filter(visible);
+      const freshMenus = visibleMenus.filter(menu => !openBefore.has(menu));
+      if (freshMenus.length) return freshMenus.filter(menu => !freshMenus.some(child => child !== menu && menu.contains(child)));
+      const scope = createScope();
+      const expanded = scope && choiceControl(scope, names);
+      return expanded?.getAttribute("aria-expanded") === "true" ? [scope] : [];
+    };
+    if (control.getAttribute("aria-expanded") !== "true") control.click();
+    for (const [index, level] of path.entries()) {
+      const findOption = () => {
+        const options = findMenus().map(menu => choiceOption(menu, [level], menuOptionSelector)).filter(Boolean);
+        return options.length === 1 ? options[0] : null;
+      };
+      let option = await waitFor(findOption, 900);
+      if (!option && nested) {
+        const menus = findMenus();
+        const search = menus.length === 1 && field(menus[0], ["search", "search category", "search categories", "search for a category", "search for categories"]);
+        if (search) {
+          setText(search, level, true);
+          option = await waitFor(findOption, 1600);
+        }
+      }
+      if (!option) {
+        (document.activeElement || control).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        return "option not found";
+      }
+      option.click();
+      await pause(160);
+      if (index === path.length - 1) {
+        return await waitFor(() => {
+          const scope = createScope();
+          const current = scope && choiceControl(scope, names);
+          return showsTarget(current) || (control.isConnected && showsTarget(control)) || selected(option);
+        }, 1000) ? "filled" : "check selected option";
+      }
     }
-    option.click();
-    await pause(150);
-    return [normalize(control.textContent), normalize(control.value)].includes(wanted) ||
-      option.getAttribute("aria-selected") === "true" ? "filled" : "check selected option";
+    return "check selected option";
   }
 
-  const menuChoices = [
-    ["Category", ["category", "product category", "select category"], "category"],
-    ["Sale format", ["sale format", "selling format", "listing format", "listing type", "sale type"], "saleFormat"],
-    ["Condition", ["condition", "item condition", "product condition", "select condition"], "condition"],
-    ["Shipping profile", ["shipping profile", "shipping", "select shipping profile"], "shipping"],
-  ];
+  async function chooseFormat(format) {
+    if (!format) return "enter manually";
+    const auction = format === "Auction";
+    const priceNames = auction ? auctionPriceNames : fixedPriceNames;
+    const wanted = auction ? ["auction"] : ["buy it now", "buy now", "fixed price", "bin"];
+    const findActivePrice = () => {
+      const scope = createScope();
+      if (!scope) return null;
+      if (!auction && field(scope, auctionPriceNames)) return null;
+      return field(scope, priceNames);
+    };
+    if (auction && findActivePrice()) return "filled";
+    const option = await waitFor(() => {
+      const scope = createScope();
+      if (!scope) return null;
+      const group = choiceControl(scope, formatNames) || scope;
+      const input = choiceOption(group, wanted, '[role="tab"],[role="radio"],input[type="radio"],button,[role="button"],label');
+      return input || (findActivePrice() && !choiceControl(scope, formatNames) ? "active" : null);
+    }, 1200);
+    if (option === "active") return "filled";
+    if (option) {
+      const control = option.control || option;
+      if (!selected(control)) option.click();
+    } else {
+      const status = await choose(formatNames, format);
+      if (status !== "filled" && status !== "check selected option") return status;
+    }
+    return await waitFor(findActivePrice, 3500) ? "filled" : "check selected option";
+  }
 
   function readyPhotoPreviews(scope) {
     return Array.from(scope.querySelectorAll("img")).filter(image =>
@@ -199,17 +299,16 @@
     }
     let scope = await openCreateProduct();
     if (!scope) return null;
-    const states = {};
-    for (const [label, names, key] of menuChoices) {
-      scope = createScope();
-      if (!scope) return null;
-      states[label] = await choose(scope, names, draft[key]);
-      await pause(160);
-    }
+    const states = {
+      Category: await choose(categoryNames, draft.category, true),
+      Condition: await choose(conditionNames, draft.condition),
+      "Sale format": await chooseFormat(draft.saleFormat),
+      "Shipping profile": await choose(["shipping profile", "shipping", "select shipping profile", "choose a shipping profile"], draft.shipping),
+    };
     scope = createScope();
     if (!scope) return null;
     const photosBefore = readyPhotoPreviews(scope);
-    Object.assign(states, fill(draft));
+    Object.assign(states, fill(draft, states["Sale format"] === "filled"));
     if (!draft.saveDraft) return { states, saved: false, reason: "Automatic draft saving is off." };
     if (!["Category", "Sale format", "Condition", "Shipping profile", "Title", "Description", "Quantity", "Price"]
       .every(label => states[label] === "filled")) {
@@ -236,17 +335,20 @@
       : "Save Draft was clicked. Check Whatnot’s Drafts tab to confirm it was saved." };
   }
 
-  function fill(draft) {
+  function fill(draft, formatConfirmed) {
     const scope = createScope();
     if (!scope) return null;
     const title = field(scope, titleNames);
     const description = field(scope, descriptionNames);
-    const price = field(scope, ["price", "listing price", "buy it now price", "starting bid", "starting price", "auction starting price", "bin price"]);
+    const auction = draft.saleFormat === "Auction";
+    const price = field(scope, auction ? auctionPriceNames : fixedPriceNames);
     const quantity = field(scope, ["quantity", "quantity available", "inventory quantity", "available quantity"]);
     return {
       Title: setText(title, draft.title),
       Description: setText(description, draft.description),
-      Price: draft.price ? setText(price, draft.price) : "enter manually",
+      Price: !draft.price ? "enter manually"
+        : !formatConfirmed ? "confirm the sale format first"
+        : setText(price, draft.price, auction && draft.replaceStartingBid !== false),
       Quantity: setText(quantity, draft.quantity),
       Photos: setPhotos(scope, draft.photos),
     };

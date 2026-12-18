@@ -12,7 +12,7 @@ AUTOMATIC TRANSFER
 1. Search in Elite and select Send to Whatnot.
 2. Enter the exact Whatnot category, condition and shipping profile you
    want, along with quantity and sale format. Unspecified details are left
-   open for review.
+   open for review. For nested categories, use Parent > Subcategory.
 3. Select Open Whatnot and Fill. Sign in if Whatnot requires it. The helper
    opens Create Product and fills supported fields including the listing
    price and product photos.
@@ -21,8 +21,11 @@ AUTOMATIC TRANSFER
    uploads cannot be confirmed, the form stays open for your review.
 
 The helper does not publish, read credentials, or infer condition or shipping
-from a product photo. Elite sends its final listing price when an exact
-price was found. Copy Full Results includes the pricing evidence and sources.
+from a product photo. For auctions, Elite uses a $1 starting bid when the
+highest verified price is under $400, and the calculated final price when
+it is $400 or more. Buy It Now uses the calculated final price. When no
+price is verified, enter the price in Whatnot. Copy Full Results includes
+the pricing evidence and sources.
 The helper preserves user-entered text and provides copy
 and photo download controls for unsupported form fields. Transfers are
 held in browser session memory for up to 30 minutes.

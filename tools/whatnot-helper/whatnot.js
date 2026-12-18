@@ -50,6 +50,7 @@
 
   let running = false;
   let photosSent = false;
+  let bidFilled = false;
   const retry = button("Continue filling", () => void run(), "primary");
 
   const run = async () => {
@@ -61,6 +62,7 @@
     try {
       const outcome = await EliteWhatnotForm.fillAndSave({
         ...draft, photos: photosSent ? [] : draft.photos, saveDraft: !photosSent && draft.saveDraft,
+        replaceStartingBid: !bidFilled,
       });
       if (!outcome) {
         status.textContent = "Open Create Product in Whatnot to continue.";
@@ -68,6 +70,7 @@
       }
       if (photosSent && outcome.states.Photos) outcome.states.Photos = "already sent to uploader";
       else if (outcome.states.Photos?.includes("sent to uploader")) photosSent = true;
+      if (draft.saleFormat === "Auction" && outcome.states.Price === "filled") bidFilled = true;
       for (const [field, result] of Object.entries(outcome.states)) {
         const row = document.createElement("li");
         row.textContent = `${field} — ${result}`;
@@ -108,7 +111,7 @@
 
   manualActions.append(copy("Copy title", draft.title));
   if (draft.description) manualActions.append(copy("Copy description", draft.description));
-  if (draft.price) manualActions.append(copy("Copy price", draft.price));
+  if (draft.price) manualActions.append(copy(draft.saleFormat === "Auction" ? "Copy starting bid" : "Copy price", draft.price));
   if (draft.fullResults) manualActions.append(copy("Copy full results", draft.fullResults));
   manual.append(manualActions);
   if (draft.photos.length) {
