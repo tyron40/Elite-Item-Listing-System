@@ -20,3 +20,18 @@ export function formatListingResults(result: ProductResult): string {
       `- ${typeof link.price === "number" ? currency.format(link.price) + " " : ""}${link.url}`)].join("\n") : "",
   ].filter(Boolean).join("\n\n");
 }
+
+export function formatWhatnotDescription(specs: string[]): string {
+  return specs.map(spec => spec
+    // Preserve link labels while stripping their destinations.
+    .replace(/!?\[([^\]\n]*)\]\(\s*(?:[^()\n]|\([^()\n]*\))*\)/g, "$1")
+    .replace(/<\s*(?:(?:https?|ftp):\/\/|\/\/|www\.)[^>]*>/gi, "")
+    .replace(/\b(?:https?|ftp):\/\/[^\s<>"']+|(?:^|\s)\/\/[^\s<>"']+/gi, "")
+    .replace(/\b(?:www\.[a-z\d.-]+|(?:[a-z\d](?:[a-z\d-]*[a-z\d])?\.)+(?:com|net|org|edu|gov|io|dev|app|info|biz|shop|store|co|us|uk|ca|de|au|me|ly|tv))\b(?:[/?#][^\s<>"']*)?/gi, "")
+    .replace(/\(\s*\)|\[\s*\]/g, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\s+([,.;:])/g, "$1")
+    .trim())
+    .filter(spec => spec && !/^(?:[-•–—\s]*|(?:source|link|url|website|product page)\s*[:\-]?)$/i.test(spec))
+    .join("\n");
+}

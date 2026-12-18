@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Clipboard, Download, ExternalLink } from "lucide-react";
 import type { ProductResult } from "@/lib/supabase";
-import { formatListingResults } from "@/lib/formatListingResults";
+import { formatListingResults, formatWhatnotDescription } from "@/lib/formatListingResults";
 
 export default function WhatnotDraftButton({ result, photos }: { result: ProductResult; photos: string[] }) {
   const pending = useRef<{ id: string; timer: number } | null>(null);
@@ -73,7 +73,7 @@ export default function WhatnotDraftButton({ result, photos }: { result: Product
       requestId: id,
       draft: {
         title: result.title,
-        description: result.specs.join("\n"),
+        description: formatWhatnotDescription(result.specs),
         fullResults,
         price: result.photoMatch === "family" || !result.highestPrice ? null : result.finalPrice,
         photos,
