@@ -21,6 +21,7 @@ import {
 import type { ProductResult } from "@/lib/supabase";
 
 import WhatnotDraftButton from "./WhatnotDraftButton";
+import { formatListingResults } from "@/lib/formatListingResults";
 
 interface ProductResultsProps {
   result: ProductResult;
@@ -424,7 +425,7 @@ export default function ProductResults({
       <WhatnotDraftButton result={result} photos={listingPhotos} />
 
       {/* Copy all */}
-      <CopyAllButton result={result} formatPrice={formatPrice} />
+      <CopyAllButton result={result} />
 
       {/* Print Label button */}
       {hasVerifiedPhotoPrice && <button
@@ -438,30 +439,11 @@ export default function ProductResults({
   );
 }
 
-function CopyAllButton({
-  result,
-  formatPrice,
-}: {
-  result: ProductResult;
-  formatPrice: (price: number) => string;
-}) {
+function CopyAllButton({ result }: { result: ProductResult }) {
   const [copied, setCopied] = useState(false);
 
   const handleCopyAll = async () => {
-    const text = [
-      `TITLE: ${result.title}`,
-      ``,
-      `DESCRIPTION & SPECS:`,
-      ...result.specs.map((s) => `  - ${s}`),
-      ``,
-      `HIGHEST PRICE: ${result.photoMatch && !result.highestPrice ? "Unverified" : formatPrice(result.highestPrice)}`,
-      result.highestPriceSourceUrl ? `HIGHEST PRICE SOURCE: ${result.highestPriceSourceUrl}` : "",
-      result.photoMatch && !result.highestPrice ? "" : `FINAL PRICE: ${formatPrice(result.finalPrice)}`,
-      `PRICE NOTE: ${result.priceNote}`,
-      ``,
-      `PRODUCT LINKS:`,
-      ...result.productLinks.map((l) => `  - ${l}`),
-    ].join("\n");
+    const text = formatListingResults(result);
 
     try {
       await navigator.clipboard.writeText(text);

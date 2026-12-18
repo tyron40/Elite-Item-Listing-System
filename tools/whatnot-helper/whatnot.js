@@ -1,7 +1,11 @@
 (async () => {
   // The service worker only returns data to the Whatnot tab opened for this transfer.
-  const response = await chrome.runtime.sendMessage({ type: "ELITE_GET_WHATNOT_DRAFT" }).catch(() => null);
-  const draft = response?.draft;
+  let draft = null;
+  for (let attempt = 0; attempt < 8 && !draft; attempt++) {
+    const response = await chrome.runtime.sendMessage({ type: "ELITE_GET_WHATNOT_DRAFT" }).catch(() => null);
+    draft = response?.draft;
+    if (!draft && attempt < 7) await new Promise(resolve => setTimeout(resolve, 300));
+  }
   if (!draft || document.getElementById("elite-whatnot-helper")) return;
 
   const host = document.createElement("div");
@@ -105,6 +109,7 @@
   manualActions.append(copy("Copy title", draft.title));
   if (draft.description) manualActions.append(copy("Copy description", draft.description));
   if (draft.price) manualActions.append(copy("Copy price", draft.price));
+  if (draft.fullResults) manualActions.append(copy("Copy full results", draft.fullResults));
   manual.append(manualActions);
   if (draft.photos.length) {
     const downloads = document.createElement("div");

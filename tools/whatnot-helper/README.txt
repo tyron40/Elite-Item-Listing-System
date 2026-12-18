@@ -4,9 +4,9 @@ INSTALL OR UPDATE ON CHROME / EDGE
 1. Extract the ZIP to a permanent folder.
 2. Open chrome://extensions or edge://extensions.
 3. Enable Developer mode, click Load unpacked, and select the folder
-   containing manifest.json. If version 1 is installed, remove it first,
+   containing manifest.json. If an older version is installed, remove it first,
    or overwrite its extracted files and click Reload on its extension card.
-4. Reload Elite Item Listing.
+4. Allow the extension site access on Elite and Whatnot, then reload Elite.
 
 AUTOMATIC TRANSFER
 1. Search in Elite and select Send to Whatnot.
@@ -22,6 +22,7 @@ AUTOMATIC TRANSFER
 
 The helper does not publish, read credentials, or infer condition or shipping
 from a product photo. Elite sends its final listing price when an exact
-price was found. The helper preserves user-entered text and provides copy
+price was found. Copy Full Results includes the pricing evidence and sources.
+The helper preserves user-entered text and provides copy
 and photo download controls for unsupported form fields. Transfers are
 held in browser session memory for up to 30 minutes.

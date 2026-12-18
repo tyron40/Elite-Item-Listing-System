@@ -1,4 +1,7 @@
-const ELITE_ORIGIN = "https://eliteitemlisting.pages.dev";
+function isElitePage(url) {
+  return url?.origin === "https://eliteitemlisting.pages.dev" ||
+    (url?.origin === "https://tyron40.github.io" && /^\/Elite-Item-Listing-System(?:\/|$)/i.test(url.pathname));
+}
 const INVENTORY_URL = "https://www.whatnot.com/dashboard/inventory";
 const DRAFT_KEY = "eliteWhatnotDraft";
 const DRAFT_LIFETIME = 30 * 60 * 1000;
@@ -27,7 +30,8 @@ function normalizeDraft(draft) {
     saleFormat: ["Buy It Now", "Auction"].includes(draft.saleFormat) ? draft.saleFormat : "",
     saveDraft: draft.saveDraft === true,
     title: draft.title.trim().slice(0, 250),
-    description: typeof draft.description === "string" ? draft.description.trim().slice(0, 4000) : "",
+    description: text(draft.description, 4000),
+    fullResults: text(draft.fullResults, 16000),
     price: typeof draft.price === "number" && Number.isFinite(draft.price) && draft.price > 0
       ? draft.price.toFixed(2)
       : "",
@@ -42,17 +46,15 @@ async function openDraft(draftInput) {
   const draft = normalizeDraft(draftInput);
   opening = true;
   try {
-    // Open a blank tab first so the pending draft is available before the seller page loads.
-    const tab = await chrome.tabs.create({ url: "about:blank", active: true });
+    // Open the actual seller URL first. The destination waits briefly for the draft.
+    const tab = await chrome.tabs.create({ url: INVENTORY_URL, active: true });
+    if (typeof tab.id !== "number") throw new Error("Whatnot opened, but the helper couldn’t attach the draft.");
     try {
-      if (typeof tab.id !== "number") throw new Error("Whatnot's tab could not be opened.");
       await chrome.storage.session.set({ [DRAFT_KEY]: { tabId: tab.id, expires: Date.now() + DRAFT_LIFETIME, draft } });
-      await chrome.tabs.update(tab.id, { url: INVENTORY_URL });
-      return { ok: true };
-    } catch (error) {
-      if (typeof tab.id === "number") await chrome.tabs.remove(tab.id).catch(() => {});
-      throw error;
+    } catch {
+      throw new Error("Whatnot opened, but the browser couldn’t store the draft. Use Copy Full Results on Elite.");
     }
+    return { ok: true };
   } finally {
     opening = false;
   }
@@ -70,9 +72,9 @@ async function activeDraft(tabId) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  if (sender.frameId !== 0) return false;
+  if (typeof sender.frameId === "number" && sender.frameId !== 0) return false;
   const url = senderUrl(sender);
-  if (message?.type === "ELITE_OPEN_WHATNOT_DRAFT" && url?.origin === ELITE_ORIGIN) {
+  if (message?.type === "ELITE_OPEN_WHATNOT_DRAFT" && isElitePage(url)) {
     openDraft(message.draft).then(respond, error => respond({ ok: false, error: error.message }));
     return true;
   }

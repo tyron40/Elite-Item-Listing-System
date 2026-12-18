@@ -118,7 +118,7 @@
       const scope = createScope();
       if (scope) return { scope };
       if (!/^\/dashboard\/inventory\/?$/.test(location.pathname)) return null;
-      const trigger = action(document, ["create product", "create new product"]);
+      const trigger = action(document, ["create product", "create new product", "create a product", "create listing", "add product"]);
       return trigger ? { trigger } : null;
     }, 8000);
     if (!entry) return null;

@@ -1,10 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { Download, ExternalLink } from "lucide-react";
+import { Clipboard, Download, ExternalLink } from "lucide-react";
 import type { ProductResult } from "@/lib/supabase";
+import { formatListingResults } from "@/lib/formatListingResults";
 
 export default function WhatnotDraftButton({ result, photos }: { result: ProductResult; photos: string[] }) {
   const pending = useRef<{ id: string; timer: number } | null>(null);
   const [message, setMessage] = useState("");
+  const [helperVersion, setHelperVersion] = useState("");
+  const [copyMessage, setCopyMessage] = useState("");
+  const [manualCopy, setManualCopy] = useState(false);
+  const fullResults = formatListingResults(result);
   const [opening, setOpening] = useState(false);
   const [editing, setEditing] = useState(false);
   const [category, setCategory] = useState("");
@@ -15,10 +20,15 @@ export default function WhatnotDraftButton({ result, photos }: { result: Product
   const [saveDraft, setSaveDraft] = useState(true);
 
   useEffect(() => {
+    const ping = crypto.randomUUID();
     const receive = (event: MessageEvent) => {
+      if (event.source !== window || event.origin !== window.location.origin) return;
+      if (event.data?.type === "ELITE_WHATNOT_READY" && event.data.requestId === ping) {
+        setHelperVersion(typeof event.data.version === "string" ? event.data.version : "connected");
+        return;
+      }
       const request = pending.current;
-      if (!request || event.source !== window || event.origin !== window.location.origin ||
-          event.data?.type !== "ELITE_WHATNOT_DRAFT_RESULT" || event.data.requestId !== request.id) return;
+      if (!request || event.data?.type !== "ELITE_WHATNOT_DRAFT_RESULT" || event.data.requestId !== request.id) return;
       window.clearTimeout(request.timer);
       pending.current = null;
       setOpening(false);
@@ -26,11 +36,26 @@ export default function WhatnotDraftButton({ result, photos }: { result: Product
         : typeof event.data.error === "string" ? event.data.error : "The Whatnot helper could not open the draft.");
     };
     window.addEventListener("message", receive);
+    const checkHelper = () => window.postMessage({ type: "ELITE_WHATNOT_PING", requestId: ping }, window.location.origin);
+    checkHelper();
+    const retry = window.setTimeout(checkHelper, 800);
     return () => {
+      window.clearTimeout(retry);
       window.removeEventListener("message", receive);
       if (pending.current) window.clearTimeout(pending.current.timer);
     };
   }, []);
+
+  const copyFullResults = async () => {
+    try {
+      await navigator.clipboard.writeText(fullResults);
+      setCopyMessage("Full Elite results copied.");
+      setManualCopy(false);
+    } catch {
+      setCopyMessage("Select and copy the results below.");
+      setManualCopy(true);
+    }
+  };
 
   const openDraft = () => {
     if (pending.current) return;
@@ -40,8 +65,8 @@ export default function WhatnotDraftButton({ result, photos }: { result: Product
     const timer = window.setTimeout(() => {
       pending.current = null;
       setOpening(false);
-      setMessage("Install the Chrome or Edge helper below, then reload Elite and try again.");
-    }, 3500);
+      setMessage("No reply from the helper. Update to version 2.1, enable its site access, and reload Elite. You can open Whatnot manually below.");
+    }, 6500);
     pending.current = { id, timer };
     window.postMessage({
       type: "ELITE_REQUEST_WHATNOT_DRAFT",
@@ -49,6 +74,7 @@ export default function WhatnotDraftButton({ result, photos }: { result: Product
       draft: {
         title: result.title,
         description: result.specs.join("\n"),
+        fullResults,
         price: result.photoMatch === "family" || !result.highestPrice ? null : result.finalPrice,
         photos,
         category: category.trim(),
@@ -59,6 +85,7 @@ export default function WhatnotDraftButton({ result, photos }: { result: Product
         saveDraft,
       },
     }, window.location.origin);
+    void copyFullResults();
   };
 
   return (
@@ -68,14 +95,21 @@ export default function WhatnotDraftButton({ result, photos }: { result: Product
           className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50">
           <ExternalLink className="h-4 w-4" /> {opening ? "Opening Whatnot…" : "Send to Whatnot"}
         </button>
-        <a href={import.meta.env.BASE_URL + "whatnot/Elite-Whatnot-Draft-Helper.zip?v=2"} download
+        <a href={import.meta.env.BASE_URL + "whatnot/Elite-Whatnot-Draft-Helper.zip?v=2.1"} download
           className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-700 hover:underline">
           <Download className="h-4 w-4" /> Download Chrome / Edge helper
         </a>
+        <button type="button" onClick={() => void copyFullResults()}
+          className="inline-flex items-center gap-1.5 rounded-md border border-gray-200 px-2 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50">
+          <Clipboard className="h-4 w-4" /> Copy Full Results
+        </button>
+        <a href="https://www.whatnot.com/dashboard/inventory" target="_blank" rel="noopener noreferrer"
+          className="text-xs font-medium text-emerald-800 underline">Open Whatnot Inventory</a>
       </div>
       {editing && (
         <div className="mt-3 space-y-3 rounded-lg border border-gray-200 bg-gray-50 p-3">
           <p className="text-sm text-gray-700">Use the names shown in your Whatnot menus. Leave any unknown fields blank.</p>
+          <p className="text-xs text-gray-600" role="status">{helperVersion ? `Helper connected · ${helperVersion}` : "Helper not detected yet. Update it, allow site access on Elite and Whatnot, then reload this page."}</p>
           <div className="grid gap-2 sm:grid-cols-2">
             <label className="text-xs font-medium text-gray-700">Category
               <input className="mt-1 w-full rounded border border-gray-300 px-2 py-1.5" value={category} maxLength={100} onChange={event => setCategory(event.target.value)} />
@@ -106,6 +140,9 @@ export default function WhatnotDraftButton({ result, photos }: { result: Product
         </div>
       )}
       {message && <p role="status" className="mt-2 text-sm text-gray-600">{message}</p>}
+      {copyMessage && <p role="status" className="mt-2 text-xs text-gray-600">{copyMessage}</p>}
+      {manualCopy && <textarea readOnly value={fullResults} rows={7} onFocus={event => event.currentTarget.select()}
+        aria-label="Full Elite results" className="mt-2 w-full rounded-md border border-gray-300 p-2 text-xs text-gray-800" />}
     </section>
   );
 }

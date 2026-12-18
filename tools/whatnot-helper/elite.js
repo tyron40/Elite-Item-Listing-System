@@ -1,8 +1,18 @@
+const allowedTypes = new Set(["ELITE_WHATNOT_PING", "ELITE_REQUEST_WHATNOT_DRAFT"]);
+
 window.addEventListener("message", event => {
+  const { type, requestId, draft } = event.data || {};
   if (event.source !== window || event.origin !== location.origin ||
-      event.data?.type !== "ELITE_REQUEST_WHATNOT_DRAFT" ||
-      typeof event.data.requestId !== "string" || !navigator.userActivation.isActive) return;
-  const { requestId, draft } = event.data;
+      !allowedTypes.has(type) || typeof requestId !== "string") return;
+
+  const version = chrome.runtime.getManifest().version;
+  if (type === "ELITE_WHATNOT_PING") {
+    window.postMessage({ type: "ELITE_WHATNOT_READY", requestId, version }, location.origin);
+    return;
+  }
+
+  // The page sends this after the user clicks its transfer button. The
+  // posted message may arrive after Chrome clears transient activation.
   chrome.runtime.sendMessage({ type: "ELITE_OPEN_WHATNOT_DRAFT", draft })
     .then(result => {
       window.postMessage({
