@@ -348,7 +348,7 @@
       Description: setText(description, draft.description),
       Price: !draft.price ? "enter manually"
         : !formatConfirmed ? "confirm the sale format first"
-        : setText(price, draft.price, auction && draft.replaceStartingBid !== false),
+        : setText(price, draft.price, draft.replacePrice !== false),
       Quantity: setText(quantity, draft.quantity),
       Photos: setPhotos(scope, draft.photos),
     };

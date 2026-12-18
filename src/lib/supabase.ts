@@ -20,6 +20,8 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
 export interface ProductResult {
   title: string;
   searchSourceKey?: string;
+  lookupQuery?: string;
+  priceLimitApplied?: number;
   specs: string[];
   highestPrice: number;
   highestPriceSourceUrl: string;

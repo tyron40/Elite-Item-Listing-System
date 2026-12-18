@@ -50,7 +50,7 @@
 
   let running = false;
   let photosSent = false;
-  let bidFilled = false;
+  let priceFilled = false;
   const retry = button("Continue filling", () => void run(), "primary");
 
   const run = async () => {
@@ -62,7 +62,7 @@
     try {
       const outcome = await EliteWhatnotForm.fillAndSave({
         ...draft, photos: photosSent ? [] : draft.photos, saveDraft: !photosSent && draft.saveDraft,
-        replaceStartingBid: !bidFilled,
+        replacePrice: !priceFilled,
       });
       if (!outcome) {
         status.textContent = "Open Create Product in Whatnot to continue.";
@@ -70,7 +70,7 @@
       }
       if (photosSent && outcome.states.Photos) outcome.states.Photos = "already sent to uploader";
       else if (outcome.states.Photos?.includes("sent to uploader")) photosSent = true;
-      if (draft.saleFormat === "Auction" && outcome.states.Price === "filled") bidFilled = true;
+      if (outcome.states.Price === "filled") priceFilled = true;
       for (const [field, result] of Object.entries(outcome.states)) {
         const row = document.createElement("li");
         row.textContent = `${field} — ${result}`;

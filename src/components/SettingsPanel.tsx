@@ -106,7 +106,7 @@ export default function SettingsPanel({ onClose, onSaved }: { onClose: () => voi
               <DollarSign className="h-4 w-4 text-gray-500" />
               <h3 className="text-sm font-semibold text-gray-700">Price Limit</h3>
             </div>
-            <p className="mb-3 text-xs text-gray-400">Items priced above this amount get reduced to 25% of the retail price. Items at or below keep full price.</p>
+            <p className="mb-3 text-xs text-gray-400">Items above this limit list at 25% of the verified price. Whatnot auctions start at $1 below the limit and at 25% when the price meets or exceeds it.</p>
             <div className="flex items-center gap-2">
               <div className="relative flex-1">
                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-gray-400">$</span>

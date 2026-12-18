@@ -21,6 +21,7 @@ import {
 import type { ProductResult } from "@/lib/supabase";
 
 import WhatnotDraftButton from "./WhatnotDraftButton";
+import { sourceSearchDetails, sourceSearchUrl } from "@/lib/sourceSearch";
 import { formatListingResults } from "@/lib/formatListingResults";
 
 interface ProductResultsProps {
@@ -116,6 +117,7 @@ export default function ProductResults({
   const AuthIcon = auth.icon;
 
   const searchQuery = result.title || "";
+  const crossReference = sourceSearchDetails(result);
   const recallQuery = encodeURIComponent(result.title || "product");
   const cpscRecallUrl = `https://www.cpsc.gov/Recalls?search_combined=${recallQuery}`;
   const nhtsaRecallUrl = "https://www.nhtsa.gov/recalls";
@@ -313,23 +315,29 @@ export default function ProductResults({
       )}
 
       {Boolean(result.sourceChecks?.length) && (
-        <section className="rounded-xl border border-gray-200 bg-white p-4" aria-label="Saved search sources">
-          <h3 className="mb-2 text-sm font-medium text-gray-700">Saved search sources</h3>
-          <ul className="space-y-2 text-sm">
-            {result.sourceChecks?.map(source => (
-              <li key={source.url} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-gray-50 px-3 py-2">
-                <a href={source.url} target="_blank" rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 text-emerald-700 hover:underline">
-                  <ExternalLink className="h-3.5 w-3.5" />{source.name}
-                </a>
-                <span className="text-xs text-gray-600">
-                  {{ priced: "Verified price", matched: "Exact link found", "no-match": "No matching listing found", similar: "Similar listings found",
-                    unavailable: "Search unavailable", "needs-id": "Needs a clearer view or description", "cross-check": "Open to cross-check" }[source.status]}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
+        <details className="rounded-xl border border-gray-200 bg-white p-4">
+          <summary className="cursor-pointer text-sm font-medium text-gray-700">
+            Saved search sources ({result.sourceChecks?.length})
+          </summary>
+          <div className="mt-3">
+            <CopyButton label="Copy search instructions" copiedKey={copied === "source-instructions"}
+              onCopy={() => void copy("source-instructions", crossReference.instructions)} />
+            <ul className="mt-3 space-y-2 text-sm">
+              {result.sourceChecks?.map(source => (
+                <li key={source.url} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-gray-50 px-3 py-2">
+                  <a href={sourceSearchUrl(source.url, crossReference.keywords, crossReference.instructions) || undefined}
+                    target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-emerald-700 hover:underline">
+                    <ExternalLink className="h-3.5 w-3.5" />Search {source.name}
+                  </a>
+                  <span className="text-xs text-gray-600">
+                    {{ priced: "Verified price", matched: "Product link verified", "no-match": "Listing not verified", similar: "Similar listings found",
+                      unavailable: "Search unavailable", "needs-id": "Needs a clearer view or description", "cross-check": "Open to cross-check" }[source.status]}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </details>
       )}
 
       {Boolean(result.visualListings?.length) && (

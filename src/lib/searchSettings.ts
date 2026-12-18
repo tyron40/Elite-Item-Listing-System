@@ -43,5 +43,5 @@ export function applyPriceLimit(result: ProductResult, limit: number): ProductRe
     : `${amount} is at or below the ${threshold} limit.`;
   const condition = result.priceCondition && result.priceCondition !== "new"
     ? `Using a verified ${result.priceCondition} listing. ` : "";
-  return { ...result, finalPrice, priceNote: condition + note };
+  return { ...result, priceLimitApplied: limit, finalPrice, priceNote: condition + note };
 }

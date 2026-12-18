@@ -4,12 +4,13 @@ import type { ProductResult } from "@/lib/supabase";
 import { applyPriceLimit, loadSearchSettings } from "@/lib/searchSettings";
 import { formatListingResults, formatWhatnotDescription } from "@/lib/formatListingResults";
 
-const HELPER_VERSION = "2.2.0";
-const AUCTION_PRICE_THRESHOLD = 400;
+const HELPER_VERSION = "2.3.0";
 
 function draftListingPrice(result: ProductResult, isAuction: boolean) {
   if (result.photoMatch === "family" || !(result.highestPrice > 0)) return null;
-  return isAuction && result.highestPrice < AUCTION_PRICE_THRESHOLD ? 1 : result.finalPrice;
+  if (!isAuction) return result.finalPrice;
+  return result.highestPrice < (result.priceLimitApplied ?? 300)
+    ? 1 : Number((result.highestPrice * 0.25).toFixed(2));
 }
 
 export default function WhatnotDraftButton({ result, photos }: { result: ProductResult; photos: string[] }) {
@@ -28,7 +29,7 @@ export default function WhatnotDraftButton({ result, photos }: { result: Product
   const [saleFormat, setSaleFormat] = useState("Buy It Now");
   const [saveDraft, setSaveDraft] = useState(true);
   const isAuction = saleFormat === "Auction";
-  const outdatedHelper = /^(?:[01]\.|2\.[01](?:\.|$))/.test(helperVersion);
+  const outdatedHelper = /^(?:[01]\.|2\.[012](?:\.|$))/.test(helperVersion);
   const draftPrice = draftListingPrice(result, isAuction);
 
   useEffect(() => {
@@ -70,7 +71,7 @@ export default function WhatnotDraftButton({ result, photos }: { result: Product
   };
 
   const openDraft = async () => {
-    if (opening || pending.current || (isAuction && outdatedHelper)) return;
+    if (opening || pending.current || outdatedHelper) return;
     setOpening(true);
     setMessage("");
     let current: ProductResult;
@@ -137,7 +138,7 @@ export default function WhatnotDraftButton({ result, photos }: { result: Product
         <div className="mt-3 space-y-3 rounded-lg border border-gray-200 bg-gray-50 p-3">
           <p className="text-sm text-gray-700">Use the names shown in Whatnot. For nested categories, enter the path with &gt; between levels.</p>
           <p className="text-xs text-gray-600" role="status">{outdatedHelper
-            ? `Helper ${helperVersion} is out of date. Install ${HELPER_VERSION} to fill auction drafts.`
+            ? `Helper ${helperVersion} is out of date. Install ${HELPER_VERSION} to fill draft prices.`
             : helperVersion ? `Helper connected · ${helperVersion}`
               : "Helper not detected yet. Update it, allow site access on Elite and Whatnot, then reload this page."}</p>
           <div className="grid gap-2 sm:grid-cols-2">
@@ -162,13 +163,13 @@ export default function WhatnotDraftButton({ result, photos }: { result: Product
           {isAuction && <p className="text-sm text-gray-700">
             {draftPrice === null
               ? "Set the starting bid in Whatnot when Elite has no verified price."
-              : `Starting bid ${draftPrice.toLocaleString("en-US", { style: "currency", currency: "USD" })} · ${result.highestPrice < AUCTION_PRICE_THRESHOLD ? "Highest price found is under $400" : "Elite final price for an item valued at $400 or more"}`}
+              : `Starting bid ${draftPrice.toLocaleString("en-US", { style: "currency", currency: "USD" })} · ${result.highestPrice < (result.priceLimitApplied ?? 300) ? "Under the saved price limit" : "25% of the highest verified price"}`}
           </p>}
           <label className="flex items-center gap-2 text-xs text-gray-700">
             <input type="checkbox" checked={saveDraft} onChange={event => setSaveDraft(event.target.checked)} />
             Save a private draft automatically when all supplied details match
           </label>
-          <button type="button" onClick={openDraft} disabled={opening || (isAuction && outdatedHelper) || !Number.isInteger(Number(quantity)) || Number(quantity) < 1 || Number(quantity) > 9999}
+          <button type="button" onClick={openDraft} disabled={opening || outdatedHelper || !Number.isInteger(Number(quantity)) || Number(quantity) < 1 || Number(quantity) > 9999}
             className="rounded-md bg-gray-900 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">
             {opening ? "Opening Whatnot…" : "Open Whatnot and Fill"}
           </button>

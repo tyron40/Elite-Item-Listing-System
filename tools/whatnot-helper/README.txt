@@ -22,8 +22,8 @@ AUTOMATIC TRANSFER
 
 The helper does not publish, read credentials, or infer condition or shipping
 from a product photo. For auctions, Elite uses a $1 starting bid when the
-highest verified price is under $400, and the calculated final price when
-it is $400 or more. Buy It Now uses the calculated final price. When no
+highest verified price is below the saved Price Limit, and 25% of the
+verified price when it meets or exceeds that limit. Buy It Now uses the calculated final price. When no
 price is verified, enter the price in Whatnot. Copy Full Results includes
 the pricing evidence and sources.
 The helper preserves user-entered text and provides copy

@@ -176,6 +176,7 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
       const data = await response.json() as ProductResult & { error?: string };
       if (data.error) throw new Error(data.error);
       data.searchSourceKey = sourceKey;
+      data.lookupQuery = searchQuery;
       setResult(data);
       lastPhotoSearch.current = null;
       setLastQuery({ query: searchQuery, type });
@@ -245,6 +246,7 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
       }
       setShowImageCapture(false);
       data.searchSourceKey = sourceKey;
+      data.lookupQuery = photoDetails || data.photoQuery;
       setResult(data);
       lastPhotoSearch.current = { images, photoBarcodes, photoDetails };
       if (!isRefresh && data.photoQuery) {
@@ -326,7 +328,7 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
     setReadablePhotoText([]);
     setAttachmentError("");
     const historyQuery = record.query_type === "image"
-      ? record.result?.photoQuery || record.query.replace(/^\[Photo\]\s*/i, "")
+      ? record.result?.lookupQuery || record.result?.photoQuery || record.query.replace(/^\[Photo\]\s*/i, "")
       : record.query;
     setQuery(historyQuery);
     const type = record.query_type === "barcode" ? "barcode" : "model";
