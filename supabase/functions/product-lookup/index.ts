@@ -356,7 +356,9 @@ function photoError(message: string, status = 404) {
 }
 
 function photoLabelQuery(evidence: PhotoEvidence, notes = "") {
-  const segments = [evidence.model, ...evidence.readableText, ...notes.split(" · ")]
+  const model = evidence.model && !evidence.readableText.some(line =>
+    line.toLowerCase().includes(evidence.model.toLowerCase())) ? evidence.model : "";
+  const segments = [model, ...evidence.readableText, ...notes.split(" · ")]
     .map(part => part.trim()).filter(Boolean);
   const unique: string[] = [];
   for (const segment of segments) {
