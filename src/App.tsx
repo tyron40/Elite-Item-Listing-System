@@ -560,7 +560,7 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
         {result && !loading && (
           <div className="mt-6">
             <h2 className="mb-3 text-sm font-semibold text-gray-700">Product Details</h2>
-            <ProductResults result={result} onRefresh={handleRefresh} refreshing={refreshing} onPrintLabel={handlePrintLabel} />
+            <ProductResults result={result} listingPhotos={lastPhotoSearch.current?.images} onRefresh={handleRefresh} refreshing={refreshing} onPrintLabel={handlePrintLabel} />
           </div>
         )}
 

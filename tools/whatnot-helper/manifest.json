@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "Elite Whatnot Draft Helper",
+  "description": "Fill a Whatnot product draft with a result you selected in Elite Item Listing.",
+  "version": "1.0.0",
+  "permissions": ["storage"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["https://eliteitemlisting.pages.dev/*"],
+      "js": ["elite.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://www.whatnot.com/dashboard/*", "https://whatnot.com/dashboard/*"],
+      "js": ["whatnot-form.js", "whatnot.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

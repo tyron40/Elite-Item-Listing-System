@@ -20,8 +20,11 @@ import {
 } from "lucide-react";
 import type { ProductResult } from "@/lib/supabase";
 
+import WhatnotDraftButton from "./WhatnotDraftButton";
+
 interface ProductResultsProps {
   result: ProductResult;
+  listingPhotos?: string[];
   onRefresh: () => void;
   refreshing: boolean;
   onPrintLabel: (result: ProductResult) => void;
@@ -78,6 +81,7 @@ function CopyButton({
 
 export default function ProductResults({
   result,
+  listingPhotos = [],
   onRefresh,
   refreshing,
   onPrintLabel,
@@ -416,6 +420,8 @@ export default function ProductResults({
           <a className="flex items-center gap-2 rounded-lg bg-white p-3 font-semibold text-amber-900 underline" href={nhtsaRecallUrl} target="_blank" rel="noopener noreferrer"><ExternalLink className="h-4 w-4" /> Vehicle recalls (NHTSA)</a>
         </div>}
       </section>
+
+      <WhatnotDraftButton result={result} photos={listingPhotos} />
 
       {/* Copy all */}
       <CopyAllButton result={result} formatPrice={formatPrice} />
