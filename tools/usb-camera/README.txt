@@ -30,3 +30,6 @@ Log files: %LOCALAPPDATA%\EliteUsbCamera\setup.log and camera.log.
 If setup fails, its terminal stays open. Do not disable antivirus; inspect
 any exact detection. OEM USB drivers may be required for some Android models.
 The service is local-only (127.0.0.1) and has no microphone access.
+
+For detection troubleshooting, run Check-Elite-USB-Camera.cmd to see ADB's device list.
+If a phone is unauthorized, unlock it and approve Allow USB debugging.

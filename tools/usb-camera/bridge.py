@@ -90,31 +90,40 @@ def run_adb(*args, timeout=12):
     return result.stdout.strip()
 
 def devices():
-    result = []
-    rows = run_adb("devices", "-l").splitlines()
-    # On Windows older adb builds may omit usb: metadata. The -d transport
-    # selector is an independent USB-only fallback if exactly one is present.
+    rows = []
+    for line in run_adb("devices", "-l").splitlines():
+        fields = line.split()
+        if len(fields) < 2 or fields[1] not in ("device", "unauthorized", "offline"):
+            continue
+        serial, status, *metadata = fields
+        # ADB uses distinct serial formats for network devices and emulators.
+        if serial.startswith("emulator-") or ":" in serial or "._adb" in serial.lower():
+            continue
+        rows.append((serial, status, metadata))
+
     try:
-        usb_serial = run_adb("-d", "get-serialno", timeout=5)
+        usb_serial = run_adb("-d", "get-serialno", timeout=3) if rows else ""
     except Exception:
         usb_serial = ""
-    for row in rows:
-        parts = row.split()
-        if len(parts) < 2 or parts[0] == "List":
-            continue
-        serial, status = parts[0], parts[1]
-        if status not in ("device", "unauthorized", "offline"):
-            continue
-        if not (any(p.startswith("usb:") for p in parts[2:]) or serial == usb_serial):
-            continue
-        model = next((p[6:].replace("_", " ") for p in parts if p.startswith("model:")), "Android")
-        sdk = 0
-        if status == "device":
+
+    result = []
+    for serial, status, metadata in rows:
+        verified = serial == usb_serial or any(part.startswith("usb:") for part in metadata)
+        if not verified:
             try:
-                sdk = int(run_adb("-s", serial, "shell", "getprop", "ro.build.version.sdk", timeout=5))
+                path = run_adb("-s", serial, "get-devpath", timeout=3).lower()
+                verified = path.startswith("usb:") or "usb#" in path
             except Exception:
                 pass
-        result.append({"serial": serial, "model": model, "status": status, "sdk": sdk})
+        model = next((part[6:].replace("_", " ") for part in metadata if part.startswith("model:")), "Android")
+        sdk = 0
+        if verified and status == "device":
+            try:
+                sdk = int(run_adb("-s", serial, "shell", "getprop", "ro.build.version.sdk", timeout=4))
+            except Exception:
+                pass
+        # Show pending and unclassified devices so the operator can diagnose them.
+        result.append({"serial": serial, "model": model, "status": status, "sdk": sdk, "usbVerified": verified})
     return result
 
 def extract_jpegs(buffer):
@@ -450,7 +459,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path != "/start":
                 return self.reply(404)
             serial, facing = data.get("serial"), data.get("facing")
-            selected = next((d for d in devices() if d["serial"] == serial and d["status"] == "device"), None)
+            selected = next((d for d in devices() if d["serial"] == serial and d["status"] == "device" and d["usbVerified"]), None)
             if not selected or selected["sdk"] < 31 or facing not in ("back", "front"):
                 return self.json(400, {"error": "Select an authorized USB Android 12+ device."})
             with camera_lock:

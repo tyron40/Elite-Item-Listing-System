@@ -3,7 +3,7 @@ import { Camera, RefreshCw } from "lucide-react";
 
 import { CameraImageControls, CameraZoomControls, cropPhoto, DEFAULT_FRAMING, FramedPreview, FramingControls } from "./PhotoFraming";
 
-interface Phone { serial: string; model: string; status: string; sdk: number }
+interface Phone { serial: string; model: string; status: string; sdk: number; usbVerified?: boolean }
 interface Props {
   onPhoto: (dataUrl: string) => void;
   onBack: () => void;
@@ -81,10 +81,14 @@ export default function AndroidUsbCamera({ onPhoto, onBack, canCapture }: Props)
       setPhones(data.devices);
       setSerial(previous => data.devices.some(d => d.serial === previous)
         ? previous
-        : data.devices.find(d => d.status === "device" && d.sdk >= 31)?.serial || "");
-      if (!data.devices.length) setError("No USB phones detected. Unlock your phone, enable USB debugging, approve the computer, and check the data cable.");
-    } catch {
-      setError("Cannot reach Elite USB Camera. Run the Windows companion and allow local network access in your browser.");
+        : data.devices.find(d => d.status === "device" && d.usbVerified !== false && d.sdk >= 31)?.serial || "");
+      if (!data.devices.length) setError("The companion is connected, but ADB sees no USB phone. Try a USB data cable, unlock the phone, enable USB debugging, and rescan.");
+    } catch (error) {
+      setPhones([]);
+      setSerial("");
+      setError(error instanceof TypeError
+        ? "Cannot reach the Windows companion. Start it and allow local network access for Elite in Chrome or Edge."
+        : error instanceof Error ? error.message : "USB detection failed.");
     } finally {
       setBusy(false);
     }
@@ -233,19 +237,19 @@ export default function AndroidUsbCamera({ onPhoto, onBack, canCapture }: Props)
         <h3 className="mb-2 text-sm font-semibold text-emerald-300">Android USB Camera</h3>
       <div className="mb-3 rounded-lg border border-gray-700 bg-gray-800/60 p-3 text-xs text-gray-300">
         <p className="mb-2 font-medium text-white">USB debugging • Android 12+ • Windows x64</p>
-        <a href={import.meta.env.BASE_URL + "usb-camera/Elite-USB-Camera.zip?v=5"} download className="inline-block rounded-md bg-emerald-500 px-3 py-2 font-semibold text-white">Download Windows companion</a>
+        <a href={import.meta.env.BASE_URL + "usb-camera/Elite-USB-Camera.zip?v=6"} download className="inline-block rounded-md bg-emerald-500 px-3 py-2 font-semibold text-white">Download Windows companion</a>
         <p className="mt-2 leading-relaxed">Extract the ZIP and run Start-Elite-USB-Camera.cmd. Setup runs automatically and the window closes when the background camera is ready. Connect your USB phone, approve debugging and allow local network access. Use Stop-Elite-USB-Camera.cmd to stop the companion.</p>
       </div>
       <div className="mb-2 flex gap-2">
         <select aria-label="Connected USB phone" value={serial} onChange={e => setSerial(e.target.value)} disabled={running || busy} className="min-w-0 flex-1 rounded-lg border border-gray-700 bg-gray-800 p-2 text-sm text-white">
           <option value="">Select USB phone</option>
-          {phones.map(p => <option key={p.serial} value={p.serial}>{p.model} ({p.serial}) — {p.status === "device" ? p.sdk >= 31 ? "Ready" : "Android 12+ required" : p.status}</option>)}
+          {phones.map(p => <option key={p.serial} value={p.serial}>{p.model} ({p.serial}) — {p.status === "unauthorized" ? "Approve USB debugging on phone" : p.status === "offline" ? "Offline — reconnect USB" : p.usbVerified === false ? "USB connection not verified" : p.sdk >= 31 ? "Ready" : p.sdk > 0 ? "Android 12+ required" : "Android version unavailable — rescan"}</option>)}
         </select>
-        <button disabled={busy || running} onClick={() => void refresh()} className="rounded-lg bg-gray-800 px-3 text-gray-300 disabled:opacity-40" title="Refresh USB phones"><RefreshCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} /></button>
+        <button disabled={busy || running} onClick={() => void refresh()} className="rounded-lg bg-gray-800 px-3 text-gray-300 disabled:opacity-40" title="Rescan USB phones" aria-label="Rescan USB phones"><RefreshCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} /></button>
       </div>
       <div className="mb-3 flex gap-2">
         <select aria-label="Phone camera lens" value={facing} onChange={e => void changeLens(e.target.value as "back" | "front")} disabled={busy || adjustingFocus || flashBusy} className="flex-1 rounded-lg border border-gray-700 bg-gray-800 p-2 text-sm text-white"><option value="back">Rear camera</option><option value="front">Front camera</option></select>
-        {running ? <button onClick={() => void stop()} className="rounded-lg bg-gray-700 px-4 text-sm text-white">Stop</button> : <button disabled={busy || !selected || selected.sdk < 31 || selected.status !== "device"} onClick={() => void start()} className="rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white disabled:opacity-40">{busy ? "Connecting…" : "Start camera"}</button>}
+        {running ? <button onClick={() => void stop()} className="rounded-lg bg-gray-700 px-4 text-sm text-white">Stop</button> : <button disabled={busy || !selected || selected.usbVerified === false || selected.sdk < 31 || selected.status !== "device"} onClick={() => void start()} className="rounded-lg bg-emerald-600 px-4 text-sm font-semibold text-white disabled:opacity-40">{busy ? "Connecting…" : "Start camera"}</button>}
       </div>
       <label className="mb-3 flex flex-wrap items-center gap-2 text-xs text-gray-300">
         USB video quality
