@@ -401,6 +401,10 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
                 })}
               </>}
               <p className="mt-3 border-t border-gray-100 px-3 pb-2 pt-4 text-[11px] font-semibold uppercase tracking-wider text-gray-400">Tools & account</p>
+              <a href={import.meta.env.BASE_URL + "whatnot/"}
+                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium text-gray-600 transition hover:bg-gray-100">
+                <Download className="h-4 w-4" /> Whatnot Browser Agent
+              </a>
               <button onClick={() => { setShowMobileMenu(false); setShowSettings(true); }}
                 className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium text-gray-600 transition hover:bg-gray-100">
                 <SettingsIcon className="h-4 w-4" /> Settings
@@ -635,6 +639,18 @@ function HomePage({ historyCount, onNavigate, onOpenHistory, unreadMessages }: {
           </div>
         </div>
       </div>
+
+      <a href={import.meta.env.BASE_URL + "whatnot/"}
+        className="flex items-center justify-between gap-4 rounded-xl border border-emerald-200 bg-white px-4 py-3 shadow-sm transition hover:border-emerald-400 sm:px-5">
+        <div className="flex min-w-0 items-center gap-3">
+          <Download className="h-5 w-5 shrink-0 text-emerald-700" />
+          <div>
+            <p className="text-sm font-semibold text-gray-900">Whatnot Browser Agent</p>
+            <p className="text-xs text-gray-600">Download the Chrome or Edge helper and set up automatic listing drafts.</p>
+          </div>
+        </div>
+        <ArrowRight className="h-4 w-4 shrink-0 text-emerald-700" />
+      </a>
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {statCards.map((stat) => {

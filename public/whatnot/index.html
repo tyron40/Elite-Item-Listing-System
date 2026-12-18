@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Download and install the Elite Item Listing browser agent for Whatnot seller drafts.">
+  <title>Whatnot Browser Agent | Elite Item Listing</title>
+  <style>
+    :root { color-scheme: light; font: 16px/1.6 system-ui, sans-serif; color: #172520; background: #f1f7f4; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { width: min(46rem, 100% - 2rem); margin: clamp(1rem, 5vh, 3rem) auto; }
+    a { color: #086048; }
+    a:focus-visible { outline: 2px solid #086048; outline-offset: 4px; }
+    h1, h2 { line-height: 1.2; margin: 0 0 .65rem; }
+    h1 { font-size: clamp(1.9rem, 5vw, 2.7rem); letter-spacing: -.035em; }
+    h2 { font-size: 1.25rem; }
+    p { margin: 0 0 1rem; }
+    ol { margin: 0; padding-left: 1.4rem; }
+    li + li { margin-top: .55rem; }
+    code { font-size: .9em; word-break: break-word; }
+    .back { display: inline-block; margin-bottom: 1rem; font-size: .9rem; }
+    .card { background: white; border: 1px solid #d6e4dd; border-radius: 1rem; padding: clamp(1rem, 5vw, 2rem); margin-bottom: 1rem; }
+    .intro { background: #073b2d; color: white; border-color: #073b2d; }
+    .intro p { color: #d8ede3; }
+    .download { display: inline-block; border-radius: .65rem; background: #dff5e8; color: #0a3a2b; padding: .65rem 1rem; text-decoration: none; font-weight: 700; }
+    .download:focus-visible { outline-color: white; }
+    .small { margin: .75rem 0 0; font-size: .875rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <a class="back" href="../">← Back to Elite Item Listing</a>
+    <header class="card intro">
+      <h1>Whatnot Browser Agent</h1>
+      <p>Turn an Elite search result into a Whatnot listing draft with the title, description, final price, and available product photos.</p>
+      <a class="download" href="Elite-Whatnot-Draft-Helper.zip?v=2" download="Elite-Whatnot-Draft-Helper.zip">Download browser agent (.zip)</a>
+      <p class="small">Version 2.0 · Desktop Chrome or Microsoft Edge</p>
+    </header>
+    <section class="card">
+      <h2>Install the agent</h2>
+      <ol>
+        <li>Extract the downloaded ZIP and keep the extracted folder.</li>
+        <li>Open <code>chrome://extensions</code> in Chrome or <code>edge://extensions</code> in Edge, then enable <strong>Developer mode</strong>.</li>
+        <li>Click <strong>Load unpacked</strong> and select the folder containing <code>manifest.json</code>. Remove any older copy of the Elite helper, then refresh Elite.</li>
+      </ol>
+    </section>
+    <section class="card">
+      <h2>Send an item to Whatnot</h2>
+      <ol>
+        <li>Sign in to Elite and Whatnot in the same desktop browser profile. Run a product search in Elite.</li>
+        <li>Select <strong>Send to Whatnot</strong>. Enter the category, condition, quantity, sale format, and shipping profile if you know them.</li>
+        <li>Click <strong>Open Whatnot and Fill</strong>. The agent opens Create Product and fills the supported fields. With automatic saving enabled, it attempts to save a private draft once it can confirm the fields and any photo uploads.</li>
+      </ol>
+      <p class="small">If a field needs review, the helper panel explains what to check. Publish from Whatnot when you are ready.</p>
+    </section>
+  </main>
+</body>
+</html>
