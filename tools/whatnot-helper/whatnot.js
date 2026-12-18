@@ -28,7 +28,7 @@
   const title = document.createElement("strong");
   title.textContent = draft.title;
   const instructions = document.createElement("p");
-  instructions.textContent = "Open Create Product and choose your category and sale format. Then fill the visible listing fields.";
+  instructions.textContent = "Opening and filling the Create Product form. Review any fields the helper cannot confirm.";
   const status = document.createElement("p");
   status.setAttribute("role", "status");
   const fields = document.createElement("ul");
@@ -44,23 +44,42 @@
     return element;
   }
 
+  let running = false;
   let photosSent = false;
-  actions.append(button("Fill from Elite", () => {
-    const filled = EliteWhatnotForm.fill({ ...draft, photos: photosSent ? [] : draft.photos });
+  const retry = button("Continue filling", () => void run(), "primary");
+
+  const run = async () => {
+    if (running) return;
+    running = true;
+    retry.disabled = true;
+    status.textContent = "Preparing your Whatnot draft…";
     fields.replaceChildren();
-    if (!filled) {
-      status.textContent = "Open Whatnot’s Create Product form before filling.";
-      return;
+    try {
+      const outcome = await EliteWhatnotForm.fillAndSave({
+        ...draft, photos: photosSent ? [] : draft.photos, saveDraft: !photosSent && draft.saveDraft,
+      });
+      if (!outcome) {
+        status.textContent = "Open Create Product in Whatnot to continue.";
+        return;
+      }
+      if (photosSent && outcome.states.Photos) outcome.states.Photos = "already sent to uploader";
+      else if (outcome.states.Photos?.includes("sent to uploader")) photosSent = true;
+      for (const [field, result] of Object.entries(outcome.states)) {
+        const row = document.createElement("li");
+        row.textContent = `${field} — ${result}`;
+        fields.append(row);
+      }
+      status.textContent = outcome.reason;
+    } catch {
+      status.textContent = "Some Whatnot controls could not be filled. Review the form or use the copy options.";
+    } finally {
+      running = false;
+      retry.disabled = false;
     }
-    if (photosSent) filled.Photos = "already sent to uploader";
-    else if (filled.Photos.includes("sent to uploader")) photosSent = true;
-    for (const [field, outcome] of Object.entries(filled)) {
-      const row = document.createElement("li");
-      row.textContent = `${field} — ${outcome}`;
-      fields.append(row);
-    }
-    status.textContent = "Review the fields and confirm condition, quantity, and shipping details in Whatnot.";
-  }, "primary"), button("Dismiss", async () => {
+  };
+
+  actions.append(retry, button("Dismiss", async () => {
+    if (running) return;
     await chrome.runtime.sendMessage({ type: "ELITE_DISMISS_WHATNOT_DRAFT" }).catch(() => {});
     host.remove();
   }));
@@ -103,4 +122,5 @@
   panel.append(heading, title, instructions, actions, status, fields, manual);
   shadow.append(panel);
   document.body.append(host);
+  void run();
 })();

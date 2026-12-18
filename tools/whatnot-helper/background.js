@@ -16,7 +16,16 @@ function normalizeDraft(draft) {
   if (!draft || typeof draft.title !== "string" || !draft.title.trim()) {
     throw new Error("The Elite result does not have a product title.");
   }
+  const text = (value, max) => typeof value === "string" ? value.trim().slice(0, max) : "";
   return {
+    id: crypto.randomUUID(),
+    category: text(draft.category, 100),
+    condition: text(draft.condition, 80),
+    shipping: text(draft.shipping, 120),
+    quantity: Number.isInteger(draft.quantity) && draft.quantity >= 1 && draft.quantity <= 9999
+      ? String(draft.quantity) : "",
+    saleFormat: ["Buy It Now", "Auction"].includes(draft.saleFormat) ? draft.saleFormat : "",
+    saveDraft: draft.saveDraft === true,
     title: draft.title.trim().slice(0, 250),
     description: typeof draft.description === "string" ? draft.description.trim().slice(0, 4000) : "",
     price: typeof draft.price === "number" && Number.isFinite(draft.price) && draft.price > 0
