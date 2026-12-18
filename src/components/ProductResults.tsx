@@ -204,7 +204,7 @@ export default function ProductResults({
       </div>
 
       {/* Cross-reference links */}
-      <div className="rounded-xl border border-gray-200 bg-white p-4">
+      {!result.sourceChecks && <div className="rounded-xl border border-gray-200 bg-white p-4">
         <div className="mb-2 flex items-center gap-2 text-sm font-medium text-gray-500">
           <Search className="h-4 w-4" />
           Cross-Reference
@@ -230,7 +230,7 @@ export default function ProductResults({
             Ask ChatGPT
           </a>
         </div>
-      </div>
+      </div>}
 
       {/* Specs & Description as bullet list */}
       <div className="group rounded-xl border border-gray-200 bg-white p-4 transition hover:border-emerald-300 hover:shadow-md">

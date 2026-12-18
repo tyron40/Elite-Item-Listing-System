@@ -1,10 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { Clipboard, Download, ExternalLink } from "lucide-react";
 import type { ProductResult } from "@/lib/supabase";
+import { applyPriceLimit, loadSearchSettings } from "@/lib/searchSettings";
 import { formatListingResults, formatWhatnotDescription } from "@/lib/formatListingResults";
 
 const HELPER_VERSION = "2.2.0";
 const AUCTION_PRICE_THRESHOLD = 400;
+
+function draftListingPrice(result: ProductResult, isAuction: boolean) {
+  if (result.photoMatch === "family" || !(result.highestPrice > 0)) return null;
+  return isAuction && result.highestPrice < AUCTION_PRICE_THRESHOLD ? 1 : result.finalPrice;
+}
 
 export default function WhatnotDraftButton({ result, photos }: { result: ProductResult; photos: string[] }) {
   const pending = useRef<{ id: string; timer: number } | null>(null);
@@ -23,9 +29,7 @@ export default function WhatnotDraftButton({ result, photos }: { result: Product
   const [saveDraft, setSaveDraft] = useState(true);
   const isAuction = saleFormat === "Auction";
   const outdatedHelper = /^(?:[01]\.|2\.[01](?:\.|$))/.test(helperVersion);
-  const hasVerifiedPrice = result.photoMatch !== "family" && result.highestPrice > 0;
-  const draftPrice = !hasVerifiedPrice ? null
-    : isAuction && result.highestPrice < AUCTION_PRICE_THRESHOLD ? 1 : result.finalPrice;
+  const draftPrice = draftListingPrice(result, isAuction);
 
   useEffect(() => {
     const ping = crypto.randomUUID();
@@ -54,9 +58,9 @@ export default function WhatnotDraftButton({ result, photos }: { result: Product
     };
   }, []);
 
-  const copyFullResults = async () => {
+  const copyFullResults = async (text = fullResults) => {
     try {
-      await navigator.clipboard.writeText(fullResults);
+      await navigator.clipboard.writeText(text);
       setCopyMessage("Full Elite results copied.");
       setManualCopy(false);
     } catch {
@@ -65,11 +69,26 @@ export default function WhatnotDraftButton({ result, photos }: { result: Product
     }
   };
 
-  const openDraft = () => {
-    if (pending.current || (isAuction && outdatedHelper)) return;
-    const id = crypto.randomUUID();
+  const openDraft = async () => {
+    if (opening || pending.current || (isAuction && outdatedHelper)) return;
     setOpening(true);
     setMessage("");
+    let current: ProductResult;
+    try {
+      const settings = await loadSearchSettings();
+      if (result.searchSourceKey !== settings.sourceKey) {
+        setMessage("Refresh Search to apply the current saved sources before sending to Whatnot.");
+        setOpening(false);
+        return;
+      }
+      current = applyPriceLimit(result, settings.priceLimit);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Couldn’t verify the saved settings.");
+      setOpening(false);
+      return;
+    }
+    const currentResults = formatListingResults(current);
+    const id = crypto.randomUUID();
     const timer = window.setTimeout(() => {
       pending.current = null;
       setOpening(false);
@@ -82,8 +101,8 @@ export default function WhatnotDraftButton({ result, photos }: { result: Product
       draft: {
         title: result.title,
         description: formatWhatnotDescription(result.specs),
-        fullResults,
-        price: draftPrice,
+        fullResults: currentResults,
+        price: draftListingPrice(current, isAuction),
         photos,
         category: category.trim(),
         condition: condition.trim(),
@@ -93,7 +112,7 @@ export default function WhatnotDraftButton({ result, photos }: { result: Product
         saveDraft,
       },
     }, window.location.origin);
-    void copyFullResults();
+    void copyFullResults(currentResults);
   };
 
   return (

@@ -3,6 +3,7 @@ import { Search, ScanLine, Loader2, AlertCircle, PackageSearch, History as Histo
 import { BrowserMultiFormatReader } from "@zxing/browser";
 import { BarcodeFormat, DecodeHintType } from "@zxing/library";
 import { supabase, type ProductResult, type SearchRecord } from "@/lib/supabase";
+import { applyPriceLimit, loadSearchSettings } from "@/lib/searchSettings";
 import { useAuth } from "@/lib/auth";
 import LoginPage from "@/components/LoginPage";
 import AdminUsersPage from "@/components/AdminUsersPage";
@@ -80,7 +81,7 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
   const [queryType, setQueryType] = useState<QueryType>("model");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<ProductResult | null>(null);
+  const [savedResult, setResult] = useState<ProductResult | null>(null);
   const [showScanner, setShowScanner] = useState(false);
   const [showImageCapture, setShowImageCapture] = useState(false);
   const [draftPhotos, setDraftPhotos] = useState<string[]>([]);
@@ -104,8 +105,10 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
   const [labelProduct, setLabelProduct] = useState<ProductResult | null>(null);
   const [queueItems, setQueueItems] = useState<QueueItem[]>([]);
   const [showSettings, setShowSettings] = useState(false);
-  const [searchSources, setSearchSources] = useState<Array<{ id: string; name: string; url: string }>>([]);
-  const [priceLimit, setPriceLimit] = useState(300);
+  const [searchSettings, setSearchSettings] = useState<Awaited<ReturnType<typeof loadSearchSettings>> | null>(null);
+  const settingsRead = useRef(0);
+  const result = savedResult && searchSettings ? applyPriceLimit(savedResult, searchSettings.priceLimit) : savedResult;
+  const sourceSettingsChanged = Boolean(result && searchSettings && result.searchSourceKey !== searchSettings.sourceKey);
   const [labelGroups, setLabelGroups] = useState<LabelGroup[]>([]);
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [showMobileMenu, setShowMobileMenu] = useState(false);
@@ -121,13 +124,21 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
   }, []);
 
   const fetchSettings = useCallback(async () => {
-    const [srcRes, priceRes] = await Promise.all([
-      supabase.from("search_sources").select("*").order("created_at", { ascending: true }),
-      supabase.from("app_settings").select("*").eq("key", "price_limit").maybeSingle(),
-    ]);
-    if (srcRes.data) setSearchSources(srcRes.data);
-    if (priceRes.data?.value) setPriceLimit(Number(priceRes.data.value));
+    const read = ++settingsRead.current;
+    const settings = await loadSearchSettings();
+    if (read === settingsRead.current) setSearchSettings(settings);
+    return settings;
   }, []);
+
+  const reloadSettings = useCallback(() => {
+    void fetchSettings().catch(() => {});
+  }, [fetchSettings]);
+
+  useEffect(() => {
+    reloadSettings();
+    window.addEventListener("focus", reloadSettings);
+    return () => window.removeEventListener("focus", reloadSettings);
+  }, [reloadSettings]);
 
   const fetchUnreadMessages = useCallback(async () => {
     const { count } = await supabase
@@ -140,9 +151,8 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
 
   useEffect(() => {
     fetchHistory();
-    fetchSettings();
     fetchUnreadMessages();
-  }, [fetchHistory, fetchSettings, fetchUnreadMessages]);
+  }, [fetchHistory, fetchUnreadMessages]);
 
   const handleSearch = async (searchQuery: string, type: QueryType, isRefresh = false) => {
     if (!searchQuery.trim()) return;
@@ -151,11 +161,12 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
     setError(null);
     if (!isRefresh) setResult(null);
     try {
+      const { customSites, priceLimit, sourceKey } = await fetchSettings();
       const apiUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/product-lookup`;
       const response = await fetch(apiUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}` },
-        body: JSON.stringify({ query: searchQuery, queryType: type, customSites: searchSources, priceLimit }),
+        body: JSON.stringify({ query: searchQuery, queryType: type, customSites, priceLimit }),
       });
       if (!response.ok) {
         const errBody = await response.json().catch(() => ({}));
@@ -164,6 +175,7 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
       }
       const data = await response.json() as ProductResult & { error?: string };
       if (data.error) throw new Error(data.error);
+      data.searchSourceKey = sourceKey;
       setResult(data);
       lastPhotoSearch.current = null;
       setLastQuery({ query: searchQuery, type });
@@ -215,6 +227,7 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
     if (isRefresh) setRefreshing(true);
     setError(null);
     try {
+      const { customSites, priceLimit, sourceKey } = await fetchSettings();
       const photoDetails = details.trim().slice(0, MAX_PHOTO_DETAILS);
       const photoBarcodes = isRefresh && lastPhotoSearch.current
         ? lastPhotoSearch.current.photoBarcodes
@@ -223,7 +236,7 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
       const response = await fetch(apiUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}` },
-        body: JSON.stringify({ query: photoDetails, images, photoBarcodes, photoDetails, customSites: searchSources, priceLimit }),
+        body: JSON.stringify({ query: photoDetails, images, photoBarcodes, photoDetails, customSites, priceLimit }),
         signal: AbortSignal.timeout(140_000),
       });
       const data = await response.json().catch(() => null) as (ProductResult & { error?: string }) | null;
@@ -231,6 +244,7 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
         throw new Error(data?.error || "Couldn't finish the photo search. Try again.");
       }
       setShowImageCapture(false);
+      data.searchSourceKey = sourceKey;
       setResult(data);
       lastPhotoSearch.current = { images, photoBarcodes, photoDetails };
       if (!isRefresh && data.photoQuery) {
@@ -320,7 +334,7 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
     lastPhotoSearch.current = null;
     setLastQuery(record.query_type === "image" && record.result?.photoMatch !== "exact"
       ? null : { query: historyQuery, type });
-    if (record.result) setResult(record.result);
+    setResult(record.result);
   };
   const handleDeleteHistory = async (id: string) => { await supabase.from("searches").delete().eq("id", id); setHistory((prev) => prev.filter((r) => r.id !== id)); };
   const handlePrintLabel = (product: ProductResult) => { setLabelProduct(product); setPage("labels"); };
@@ -347,7 +361,7 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
     setShowHistory(false);
     setShowUserMenu(false);
     fetchHistory();
-    fetchSettings();
+    reloadSettings();
     fetchUnreadMessages();
     window.scrollTo({ top: 0, behavior: "instant" });
   };
@@ -569,7 +583,15 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
         {result && !loading && (
           <div className="mt-6">
             <h2 className="mb-3 text-sm font-semibold text-gray-700">Product Details</h2>
-            <ProductResults result={result} listingPhotos={lastPhotoSearch.current?.images} onRefresh={handleRefresh} refreshing={refreshing} onPrintLabel={handlePrintLabel} />
+            {sourceSettingsChanged ? (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
+                <p className="text-sm text-amber-900">Refresh this result to use the current saved search sources.</p>
+                <button type="button" onClick={handleRefresh} disabled={refreshing}
+                  className="mt-2 rounded-lg bg-white px-3 py-1.5 text-sm font-semibold text-amber-900 disabled:opacity-50">
+                  {refreshing ? "Refreshing…" : "Refresh Search"}
+                </button>
+              </div>
+            ) : <ProductResults result={result} listingPhotos={lastPhotoSearch.current?.images} onRefresh={handleRefresh} refreshing={refreshing} onPrintLabel={handlePrintLabel} />}
           </div>
         )}
 
@@ -595,7 +617,7 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
         onCapture={(images, details) => submitCombinedSearch(details, images)}
         onClose={() => void leavePhotoView(draftPhotos, query)}
       />}
-      {showSettings && <SettingsPanel onClose={() => { setShowSettings(false); fetchSettings(); }} />}
+      {showSettings && <SettingsPanel onSaved={reloadSettings} onClose={() => { setShowSettings(false); reloadSettings(); }} />}
     </div>
   );
 }

@@ -3,57 +3,84 @@ import { Settings, Plus, Trash2, Globe, DollarSign, Check, X, Loader2 } from "lu
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/lib/auth";
 
-interface SearchSource {
-  id: string;
-  name: string;
-  url: string;
-}
+import { loadSearchSettings, normalizeSourceUrl, type SearchSource } from "@/lib/searchSettings";
 
-export default function SettingsPanel({ onClose }: { onClose: () => void }) {
+export default function SettingsPanel({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
   const { isAdmin } = useAuth();
   const [sources, setSources] = useState<SearchSource[]>([]);
   const [priceLimit, setPriceLimit] = useState("300");
   const [newName, setNewName] = useState("");
   const [newUrl, setNewUrl] = useState("");
   const [loading, setLoading] = useState(true);
-  const [savingPrice, setSavingPrice] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
 
-  const fetchAll = async () => {
-    setLoading(true);
-    const [srcRes, setRes] = await Promise.all([
-      supabase.from("search_sources").select("*").order("created_at", { ascending: true }),
-      supabase.from("app_settings").select("*").eq("key", "price_limit").maybeSingle(),
-    ]);
-    if (srcRes.data) setSources(srcRes.data as SearchSource[]);
-    if (setRes.data?.value) setPriceLimit(setRes.data.value);
-    setLoading(false);
+  useEffect(() => {
+    let active = true;
+    void loadSearchSettings().then(settings => {
+      if (!active) return;
+      setSources(settings.customSites);
+      setPriceLimit(String(settings.priceLimit));
+    }).catch((error: Error) => {
+      if (active) setError(error.message);
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, []);
+
+  const save = async (action: () => Promise<void>, success: string) => {
+    if (!isAdmin || saving) return;
+    setSaving(true);
+    setMessage("");
+    setError("");
+    try {
+      await action();
+      setMessage(success);
+      onSaved();
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Couldn’t save settings.");
+    } finally {
+      setSaving(false);
+    }
   };
 
-  useEffect(() => { fetchAll(); }, []);
-
-  const handleAddSource = async () => {
-    if (!isAdmin || !newName.trim() || !newUrl.trim()) return;
-    const { data } = await supabase
-      .from("search_sources")
-      .insert({ name: newName.trim(), url: newUrl.trim() })
-      .select()
-      .maybeSingle();
-    if (data) setSources((prev) => [...prev, data as SearchSource]);
-    setNewName("");
-    setNewUrl("");
+  const handleAddSource = () => {
+    const url = normalizeSourceUrl(newUrl);
+    if (!url || !newName.trim()) {
+      setError("Enter a name and a public website address.");
+      return;
+    }
+    void save(async () => {
+      const { data, error } = await supabase.from("search_sources")
+        .insert({ name: newName.trim(), url }).select("id,name,url").single();
+      if (error || !data) throw new Error("Couldn’t add the search source. Try again.");
+      setSources(previous => [...previous, data]);
+      setNewName("");
+      setNewUrl("");
+    }, "Search source added.");
   };
 
-  const handleDeleteSource = async (id: string) => {
-    if (!isAdmin) return;
-    await supabase.from("search_sources").delete().eq("id", id);
-    setSources((prev) => prev.filter((s) => s.id !== id));
+  const handleDeleteSource = (id: string) => {
+    void save(async () => {
+      const { data, error } = await supabase.from("search_sources").delete().eq("id", id).select("id").single();
+      if (error || !data) throw new Error("Couldn’t remove the search source. Try again.");
+      setSources(previous => previous.filter(source => source.id !== id));
+    }, "Search source removed.");
   };
 
-  const handleSavePrice = async () => {
-    if (!isAdmin) return;
-    setSavingPrice(true);
-    await supabase.from("app_settings").upsert({ key: "price_limit", value: priceLimit, updated_at: new Date().toISOString() });
-    setSavingPrice(false);
+  const handleSavePrice = () => {
+    const price = Number(priceLimit);
+    if (!priceLimit.trim() || !Number.isFinite(price) || price < 0) {
+      setError("Enter a price limit of $0 or more.");
+      return;
+    }
+    void save(async () => {
+      const { error } = await supabase.from("app_settings")
+        .upsert({ key: "price_limit", value: String(price), updated_at: new Date().toISOString() });
+      if (error) throw new Error("Couldn’t save the price limit. Try again.");
+    }, "Price limit saved.");
   };
 
   return (
@@ -71,6 +98,8 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
         </div>
 
         <div className="space-y-6 p-5">
+          {error && <p className="text-sm text-red-700" role="alert">{error}</p>}
+          {message && <p className="text-sm text-emerald-700" role="status">{message}</p>}
           {/* Price limit */}
           <div>
             <div className="mb-2 flex items-center gap-2">
@@ -83,6 +112,9 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-gray-400">$</span>
                 <input
                   type="number"
+                  min="0"
+                  step="0.01"
+                  disabled={!isAdmin || loading || saving}
                   value={priceLimit}
                   onChange={(e) => setPriceLimit(e.target.value)}
                   className="w-full rounded-lg border border-gray-200 bg-gray-50 py-2 pl-7 pr-3 text-sm outline-none focus:border-gray-400 focus:bg-white"
@@ -90,10 +122,10 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
               </div>
               <button
                 onClick={handleSavePrice}
-                disabled={savingPrice || !isAdmin}
+                disabled={saving || loading || !isAdmin}
                 className="flex items-center gap-1.5 rounded-lg bg-gray-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-gray-800 disabled:opacity-50"
               >
-                {savingPrice ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
                 Save
               </button>
             </div>
@@ -103,9 +135,9 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
           <div>
             <div className="mb-2 flex items-center gap-2">
               <Globe className="h-4 w-4 text-gray-500" />
-              <h3 className="text-sm font-semibold text-gray-700">Additional Search Sources</h3>
+              <h3 className="text-sm font-semibold text-gray-700">Search Sources</h3>
             </div>
-            <p className="mb-3 text-xs text-gray-400">Add public stores for exact-item price searches. Google helps find product pages. ChatGPT and Copilot open as cross-check links.</p>
+            <p className="mb-3 text-xs text-gray-400">Saved stores supply prices and listing links. Google helps find listings on those stores. ChatGPT and Copilot open as cross-check links.</p>
 
             {/* Existing sources */}
             {loading ? (
@@ -123,6 +155,8 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
                     {isAdmin && (
                       <button
                         onClick={() => handleDeleteSource(source.id)}
+                        disabled={saving}
+                        aria-label={`Remove ${source.name}`}
                         className="rounded-md p-1 text-gray-300 transition hover:bg-red-50 hover:text-red-500"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -131,7 +165,7 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
                   </div>
                 ))}
               </div>
-            ) : null}
+            ) : <p className="mb-3 text-xs text-gray-600">Add a store to include prices and listing links in search results.</p>}
 
             {/* Add new source */}
             {isAdmin && (
@@ -152,7 +186,7 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
                 />
                 <button
                   onClick={handleAddSource}
-                  disabled={!newName.trim() || !newUrl.trim()}
+                  disabled={saving || loading || !newName.trim() || !newUrl.trim()}
                   className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-gray-900 py-2 text-sm font-medium text-white transition hover:bg-gray-800 disabled:opacity-50"
                 >
                   <Plus className="h-4 w-4" /> Add Search Source
