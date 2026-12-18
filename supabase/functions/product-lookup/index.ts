@@ -127,7 +127,7 @@ const PHOTO_EVIDENCE_PROMPT = `Identify what kind of product is visible, primari
 Return a JSON object with keys:
 - family: a short category or recognizable family, without a guessed model, capacity, edition, or year.
 - brand: the brand printed on the item or matching packaging, or "".
-- model: exact clearly legible model, manufacturer part number, or SKU printed on the item or matching packaging, or "". Preserve suffixes. Do not use unit serial numbers, regulatory IDs, or an incomplete identifier.
+- model: the exact clearly legible model, manufacturer part number, or SKU printed on the item or matching packaging, or "". Read the small engraving on the item as well as the box. A complete marketing model printed across multiple lines, such as "Ryzen 7 5700X", is a model. Preserve suffixes. Do not use unit serial numbers, regulatory IDs, or an incomplete identifier.
 - gtin: all digits of a clearly legible UPC, EAN, or GTIN, or "". Do not invent digits.
 - details: up to six short observations, including visible variant markings, ports, controls, and logos. Distinguish packaging from the actual item. Transcribe identifiers only when legible.
 - readableText: up to twelve lines of useful visible product text from all images, including package names, model numbers, capacities, sizes and technical specs. Read small or rotated text carefully. Clean spacing and group duplicate lines. Preserve exact characters in identifiers. Omit serial numbers, personal details, and unreadable or guessed text.
@@ -305,10 +305,44 @@ function photoError(message: string, status = 404) {
 }
 
 function recognizedQuery(evidence: PhotoEvidence) {
-  const parts = [evidence.brand, evidence.family, evidence.model || evidence.gtin].filter(Boolean);
+  const parts = (evidence.model ? [evidence.brand, evidence.model]
+    : evidence.gtin ? [evidence.gtin] : [evidence.brand, evidence.family]).filter(Boolean);
   const unique = parts.filter((part, i) => !parts.some((other, j) =>
     i !== j && other.length > part.length && other.toLowerCase().includes(part.toLowerCase())));
   return [...new Set(unique)].join(" ").slice(0, 280);
+}
+
+function matchIdentifier(identifier: string, text: string) {
+  const parts = identifier.match(/[a-z0-9]+/gi);
+  return Boolean(parts?.length && new RegExp(
+    "(?:^|[^a-z0-9])" + parts.join("[^a-z0-9]*") + "(?:$|[^a-z0-9])", "i",
+  ).test(text));
+}
+
+function modelCodes(text: string) {
+  return [...text.matchAll(/\b(?:[a-z0-9]+(?:[-./][a-z0-9]+)+|[a-z0-9]{4,})\b/gi)]
+    .map(match => match[0])
+    .filter(code => /\d/.test(code) && (/[a-z]/i.test(code) || /^\d{3,}-\d{4,}$/.test(code)));
+}
+
+async function lookupTextResult(
+  apiKey: string,
+  query: string,
+  queryType: string,
+  customSites?: Array<{ name: string; url: string }>,
+  priceLimit?: number,
+): Promise<ProductResult | Response> {
+  const { content } = await searchProductOnWeb(apiKey, query, queryType, customSites);
+  let mainResult: PartialResult;
+  try {
+    mainResult = JSON.parse(extractJson(content));
+    if (!mainResult || typeof mainResult !== "object") throw new Error("Missing result");
+  } catch {
+    return photoError("The live search returned an unreadable result. Try the model number again.", 502);
+  }
+  const result = mergeResults(mainResult, null, priceLimit);
+  const validationError = validateResult(result, query, queryType);
+  return validationError ? photoError(validationError) : result;
 }
 
 async function readPhotoEvidence(apiKey: string, photos: string[], barcodes: unknown): Promise<PhotoEvidence | Response> {
@@ -369,6 +403,31 @@ async function identifyFromPhotos(
   const savedSources = savedPhotoSources(customSites);
   const photoQuery = recognizedQuery(evidence);
   const searchQuery = [photoQuery, userDetails].filter(Boolean).join(" ").slice(0, 650);
+  const explicitModel = /\d/.test(evidence.model) ? evidence.model : "";
+  const barcode = !explicitModel ? evidence.gtin : "";
+  const textDetails = [...evidence.readableText, userDetails].join(" ");
+  const candidateCodes = modelCodes(textDetails);
+  if (explicitModel || barcode || candidateCodes.length) {
+    const lookupQuery = barcode || [...new Set([photoQuery, userDetails, ...evidence.readableText].filter(Boolean))]
+      .join(" · ").slice(0, 650);
+    const standard = await lookupTextResult(apiKey, lookupQuery, barcode ? "barcode" : "model", customSites, priceLimit)
+      .catch(() => null);
+    if (standard && !(standard instanceof Response)) {
+      const identity = [standard.title, ...standard.specs.filter(spec => /\b(model|sku|mpn|part number|ordering number|opn)\b/i.test(spec))].join(" ");
+      const exact = barcode || (explicitModel
+        ? matchIdentifier(explicitModel, identity)
+        : standard.confidence === "high" && candidateCodes.some(code => matchIdentifier(code, identity)));
+      if (exact) return {
+        ...standard,
+        photoMatch: "exact",
+        photoQuery: explicitModel || barcode ? photoQuery : standard.title,
+        photoText: evidence.readableText,
+        authenticity: "uncertain",
+        authenticityNote: "The lookup identifies the product model. Inspect the item to verify its authenticity.",
+        priceNote: standard.highestPrice > 0 ? standard.priceNote : "No current price was verified for this model.",
+      };
+    }
+  }
   const [search, savedResults] = await Promise.all([
     searchProductOnWeb(apiKey, searchQuery || "Identify this photographed item",
       evidence.gtin && !evidence.model ? "barcode" : "model", customSites, {
@@ -512,6 +571,10 @@ function computePricing(result: ProductResult, priceLimit?: number): void {
   const highestPrice = Number(result.highestPrice) || 0;
   result.highestPrice = highestPrice;
   result.finalPrice = highestPrice > limit ? Number((highestPrice * 0.25).toFixed(2)) : highestPrice;
+  if (highestPrice <= 0) {
+    result.priceNote = "No current price was verified for this product.";
+    return;
+  }
   const hp = highestPrice.toFixed(2);
   const fp = result.finalPrice.toFixed(2);
   result.priceNote = highestPrice > limit
@@ -820,27 +883,8 @@ Deno.serve(async (req: Request) => {
       return photoError("Query or image is required", 400);
     }
 
-    const { content } = await searchProductOnWeb(openaiKey, query, queryType || "model", customSites);
-
-    let mainResult: PartialResult;
-    try {
-      mainResult = JSON.parse(extractJson(content));
-    } catch {
-      return new Response(
-        JSON.stringify({ error: "The live search returned an unreadable result. Try the model number again." }),
-        { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } },
-      );
-    }
-
-    const result = mergeResults(mainResult, null, priceLimit);
-
-    const validationError = validateResult(result, query, queryType);
-    if (validationError) {
-      return new Response(
-        JSON.stringify({ error: validationError }),
-        { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } },
-      );
-    }
+    const result = await lookupTextResult(openaiKey, query, queryType || "model", customSites, priceLimit);
+    if (result instanceof Response) return result;
 
     return new Response(
       JSON.stringify(result),

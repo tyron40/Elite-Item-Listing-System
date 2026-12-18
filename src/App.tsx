@@ -233,8 +233,9 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
       setShowImageCapture(false);
       setResult(data);
       lastPhotoSearch.current = { images, photoBarcodes, photoDetails };
-      if (!isRefresh && (photoReading.current?.photos !== images || !photoReading.current.reading.photoQuery) && data.photoQuery) {
+      if (!isRefresh && data.photoQuery) {
         setQuery(current => combinePhotoDetails(current, data));
+        setQueryType("model");
         setReadablePhotoText(data.photoText ?? []);
       }
       setLastQuery(null);
@@ -294,8 +295,8 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
   const handleRefresh = () => {
     const previous = lastPhotoSearch.current;
     if (previous) void handleImageSearch(previous.images, previous.photoDetails, true);
-    else if (result?.photoMatch) setShowImageCapture(true);
     else if (lastQuery) void handleSearch(lastQuery.query, lastQuery.type, true);
+    else if (result?.photoMatch) setShowImageCapture(true);
   };
   const handleBarcodeDetected = (code: string) => {
     setShowScanner(false);
@@ -310,11 +311,15 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
     photoReading.current = null;
     setReadablePhotoText([]);
     setAttachmentError("");
-    setQuery(record.query);
+    const historyQuery = record.query_type === "image"
+      ? record.result?.photoQuery || record.query.replace(/^\[Photo\]\s*/i, "")
+      : record.query;
+    setQuery(historyQuery);
     const type = record.query_type === "barcode" ? "barcode" : "model";
     setQueryType(type);
     lastPhotoSearch.current = null;
-    setLastQuery(record.query_type === "image" ? null : { query: record.query, type });
+    setLastQuery(record.query_type === "image" && record.result?.photoMatch !== "exact"
+      ? null : { query: historyQuery, type });
     if (record.result) setResult(record.result);
   };
   const handleDeleteHistory = async (id: string) => { await supabase.from("searches").delete().eq("id", id); setHistory((prev) => prev.filter((r) => r.id !== id)); };

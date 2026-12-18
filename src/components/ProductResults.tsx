@@ -88,7 +88,7 @@ export default function ProductResults({
   onPrintLabel,
 }: ProductResultsProps) {
   const { copied, copy } = useCopy();
-  const hasVerifiedPhotoPrice = !result.photoMatch || result.highestPrice > 0;
+  const hasPrice = result.highestPrice > 0;
 
   const confidenceColor =
     result.confidence === "high"
@@ -155,7 +155,7 @@ export default function ProductResults({
         <span
           className={`rounded-full px-3 py-1 text-xs font-medium capitalize ${confidenceColor}`}
         >
-          {result.photoMatch === "exact" ? "Exact model match" : result.photoMatch === "family" ? "Product family match" : `${result.confidence || "unknown"} confidence`}
+          {result.photoMatch === "family" ? "Product family match" : `${result.confidence || "unknown"} confidence`}
         </span>
         <button
           onClick={onRefresh}
@@ -255,7 +255,7 @@ export default function ProductResults({
       </div>
 
       {/* Price cards */}
-      {hasVerifiedPhotoPrice && <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-4 sm:grid-cols-2">
         {/* Highest price */}
         <div className="group rounded-xl border border-gray-200 bg-white p-4 transition hover:border-emerald-300 hover:shadow-md">
           <div className="mb-1 flex items-center justify-between">
@@ -264,13 +264,13 @@ export default function ProductResults({
               Highest Price Found
               {result.priceCondition && <span className="rounded bg-gray-100 px-1.5 py-0.5 text-xs capitalize text-gray-600">{result.priceCondition}</span>}
             </div>
-            <CopyButton
+            {hasPrice && <CopyButton
               copiedKey={copied === "highestPrice"}
               onCopy={() => copy("highestPrice", formatPrice(result.highestPrice))}
-            />
+            />}
           </div>
           <p className="text-2xl font-bold text-gray-900">
-            {formatPrice(result.highestPrice)}
+            {hasPrice ? formatPrice(result.highestPrice) : "Unavailable"}
           </p>
           {result.highestPriceSourceUrl && (
             <a
@@ -293,16 +293,16 @@ export default function ProductResults({
               <Calculator className="h-4 w-4" />
               Final Price (25% if above limit)
             </div>
-            <CopyButton
+            {hasPrice && <CopyButton
               copiedKey={copied === "finalPrice"}
               onCopy={() => copy("finalPrice", formatPrice(result.finalPrice))}
-            />
+            />}
           </div>
           <p className="text-2xl font-bold text-emerald-700">
-            {formatPrice(result.finalPrice)}
+            {hasPrice ? formatPrice(result.finalPrice) : "Unavailable"}
           </p>
         </div>
-      </div>}
+      </div>
 
       {/* Price note */}
       {result.priceNote && (
@@ -353,52 +353,51 @@ export default function ProductResults({
       )}
 
       {/* Product links */}
-      {result.productLinks.length > 0 && (
-        <div className="group rounded-xl border border-gray-200 bg-white p-4 transition hover:border-emerald-300 hover:shadow-md">
-          <div className="mb-2 flex items-center justify-between">
-            <div className="flex items-center gap-2 text-sm font-medium text-gray-500">
-              <Link2 className="h-4 w-4" />
-              Product Links
-            </div>
-            <CopyButton
-              copiedKey={copied === "links"}
-              onCopy={() => copy("links", result.productLinks.join("\n"))}
-            />
+      <div className="group rounded-xl border border-gray-200 bg-white p-4 transition hover:border-emerald-300 hover:shadow-md">
+        <div className="mb-2 flex items-center justify-between">
+          <div className="flex items-center gap-2 text-sm font-medium text-gray-500">
+            <Link2 className="h-4 w-4" />
+            Product Links
           </div>
-          <div className="space-y-2">
-            {result.productLinks.map((link, i) => (
-              <div
-                key={i}
-                className="flex items-center gap-2 rounded-lg bg-gray-50 px-3 py-2"
-              >
-                <a
-                  href={link}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex min-w-0 flex-1 items-center gap-1.5 text-sm text-emerald-600 hover:text-emerald-700 hover:underline"
-                >
-                  <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">{link}</span>
-                </a>
-                <button
-                  onClick={() => copy(`link-${i}`, link)}
-                  className={`shrink-0 rounded-md p-1 transition ${
-                    copied === `link-${i}`
-                      ? "text-emerald-600"
-                      : "text-gray-400 hover:text-gray-600"
-                  }`}
-                >
-                  {copied === `link-${i}` ? (
-                    <Check className="h-3.5 w-3.5" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" />
-                  )}
-                </button>
-              </div>
-            ))}
-          </div>
+          {result.productLinks.length > 0 && <CopyButton
+            copiedKey={copied === "links"}
+            onCopy={() => copy("links", result.productLinks.join("\n"))}
+          />}
         </div>
-      )}
+        {result.productLinks.length === 0 && <p className="text-sm text-gray-600">No matching product links found.</p>}
+        <div className="space-y-2">
+          {result.productLinks.map((link, i) => (
+            <div
+              key={i}
+              className="flex items-center gap-2 rounded-lg bg-gray-50 px-3 py-2"
+            >
+              <a
+                href={link}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex min-w-0 flex-1 items-center gap-1.5 text-sm text-emerald-600 hover:text-emerald-700 hover:underline"
+              >
+                <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{link}</span>
+              </a>
+              <button
+                onClick={() => copy(`link-${i}`, link)}
+                className={`shrink-0 rounded-md p-1 transition ${
+                  copied === `link-${i}`
+                    ? "text-emerald-600"
+                    : "text-gray-400 hover:text-gray-600"
+                }`}
+              >
+                {copied === `link-${i}` ? (
+                  <Check className="h-3.5 w-3.5" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
 
       <section className="rounded-xl border border-amber-200 bg-amber-50 p-4">
         <button type="button" onClick={() => { if (!showRecall && !recallChecked) void checkRecalls(); else setShowRecall(value => !value); }} className="flex w-full items-center justify-between gap-3 text-left font-semibold text-amber-900">
@@ -428,7 +427,7 @@ export default function ProductResults({
       <CopyAllButton result={result} />
 
       {/* Print Label button */}
-      {hasVerifiedPhotoPrice && <button
+      {(!result.photoMatch || hasPrice) && <button
         onClick={() => onPrintLabel(result)}
         className="flex w-full items-center justify-center gap-2 rounded-xl bg-gray-900 py-3 font-medium text-white transition hover:bg-gray-800"
       >
