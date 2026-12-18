@@ -41,12 +41,14 @@ async function scanProductBarcodes(images: string[]) {
 }
 
 interface PhotoReading {
+  photoEvidence?: unknown;
   photoQuery?: string;
   photoText?: string[];
 }
 
 function combinePhotoDetails(details: string, reading: PhotoReading) {
-  const fields = [details.trim(), reading.photoQuery, ...(reading.photoText ?? [])].filter(Boolean) as string[];
+  const fields = [reading.photoQuery, ...(reading.photoText ?? []), ...details.split(" · ").map(part => part.trim())]
+    .filter(Boolean) as string[];
   const unique: string[] = [];
   for (const field of fields) {
     if (!unique.some(previous => previous.toLowerCase().includes(field.toLowerCase()))) unique.push(field);
@@ -230,14 +232,15 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
     try {
       const { customSites, priceLimit, sourceKey } = await fetchSettings();
       const photoDetails = details.trim().slice(0, MAX_PHOTO_DETAILS);
+      const reading = photoReading.current?.photos === images ? photoReading.current : null;
       const photoBarcodes = isRefresh && lastPhotoSearch.current
         ? lastPhotoSearch.current.photoBarcodes
-        : photoReading.current?.photos === images ? photoReading.current.barcodes : await scanProductBarcodes(images);
+        : reading?.barcodes ?? await scanProductBarcodes(images);
       const apiUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/product-lookup`;
       const response = await fetch(apiUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}` },
-        body: JSON.stringify({ query: photoDetails, images, photoBarcodes, photoDetails, customSites, priceLimit }),
+        body: JSON.stringify({ images, photoBarcodes, photoDetails, photoEvidence: reading?.reading.photoEvidence, customSites, priceLimit }),
         signal: AbortSignal.timeout(140_000),
       });
       const data = await response.json().catch(() => null) as (ProductResult & { error?: string }) | null;
@@ -246,7 +249,7 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
       }
       setShowImageCapture(false);
       data.searchSourceKey = sourceKey;
-      data.lookupQuery = photoDetails || data.photoQuery;
+      data.lookupQuery = combinePhotoDetails(photoDetails, data) || data.photoQuery;
       setResult(data);
       lastPhotoSearch.current = { images, photoBarcodes, photoDetails };
       if (!isRefresh && data.photoQuery) {
@@ -286,15 +289,13 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
     setError(null);
     setAttachmentError("");
     try {
-      let combined = details;
       try {
-        combined = combinePhotoDetails(details, await readPhotoText(images));
-        setQuery(combined);
+        setQuery(combinePhotoDetails(details, await readPhotoText(images)));
         setQueryType("model");
       } catch {
         // The lookup can still identify photos if the separate text read fails.
       }
-      await handleImageSearch(images, combined);
+      await handleImageSearch(images, details);
     } catch (error) {
       setError(error instanceof Error ? error.message : "Couldn't finish the photo search.");
     } finally {
