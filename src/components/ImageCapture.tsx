@@ -407,7 +407,7 @@ export default function ImageCapture({ photos, setPhotos, details, onDetailsChan
             </h2>
             <button
               onClick={onClose}
-              aria-label="Close photo lookup"
+              aria-label="Back to search with photos"
               disabled={identifying || uploading}
               className="rounded-lg p-1.5 text-gray-400 transition hover:bg-gray-800 hover:text-white"
             >
@@ -591,13 +591,17 @@ export default function ImageCapture({ photos, setPhotos, details, onDetailsChan
               </ul>
             )}
             {photoError && <p role="alert" className="mt-2 text-sm text-red-400">{photoError}</p>}
+            <button type="button" onClick={onClose} disabled={uploading || identifying}
+              className="mt-3 w-full rounded-lg border border-gray-600 py-2.5 text-sm font-semibold text-white disabled:opacity-40">
+              Back to Search
+            </button>
             <button
               type="button"
               onClick={() => void identifyProduct()}
               disabled={!photos.length || uploading || identifying}
               className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-500 py-2.5 text-sm font-semibold text-white hover:bg-emerald-400 disabled:opacity-40"
             >
-              <Check className="h-4 w-4" /> {identifying ? "Checking photos and listings…" : "Identify Product"}
+              <Check className="h-4 w-4" /> {identifying ? "Checking photos and listings…" : "Search with Photos"}
             </button>
           </section>
           {error && <p role="alert" className="mt-3 text-sm text-red-400">{error}</p>}

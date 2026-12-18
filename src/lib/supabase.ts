@@ -30,6 +30,8 @@ export interface ProductResult {
   authenticityNote: string;
   photoMatch?: "exact" | "family";
   photoMatchNote?: string;
+  photoQuery?: string;
+  photoText?: string[];
   priceCondition?: string;
   visualListings?: Array<{ url: string; price?: number; condition?: string }>;
   sourceChecks?: Array<{
