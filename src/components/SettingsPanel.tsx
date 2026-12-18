@@ -137,7 +137,7 @@ export default function SettingsPanel({ onClose, onSaved }: { onClose: () => voi
               <Globe className="h-4 w-4 text-gray-500" />
               <h3 className="text-sm font-semibold text-gray-700">Search Sources</h3>
             </div>
-            <p className="mb-3 text-xs text-gray-400">Saved stores supply prices and listing links. Google helps find listings on those stores. ChatGPT and Copilot open as cross-check links.</p>
+            <p className="mb-3 text-xs text-gray-400">Saved stores supply price evidence. Search results also include matching product pages from other stores and manufacturers. Google helps find product pages. ChatGPT and Copilot open as cross-check links.</p>
 
             {/* Existing sources */}
             {loading ? (
@@ -165,7 +165,7 @@ export default function SettingsPanel({ onClose, onSaved }: { onClose: () => voi
                   </div>
                 ))}
               </div>
-            ) : <p className="mb-3 text-xs text-gray-600">Add a store to include prices and listing links in search results.</p>}
+            ) : <p className="mb-3 text-xs text-gray-600">Add a store to check prices for search results.</p>}
 
             {/* Add new source */}
             {isAdmin && (

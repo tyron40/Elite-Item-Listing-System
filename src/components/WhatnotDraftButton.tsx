@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Clipboard, Download, ExternalLink } from "lucide-react";
 import type { ProductResult } from "@/lib/supabase";
 import { applyPriceLimit, loadSearchSettings } from "@/lib/searchSettings";
-import { formatListingResults, formatWhatnotDescription } from "@/lib/formatListingResults";
+import { formatListingResults, formatWhatnotDescription, formatWhatnotTitle } from "@/lib/formatListingResults";
 
 const HELPER_VERSION = "2.3.0";
 
@@ -100,7 +100,7 @@ export default function WhatnotDraftButton({ result, photos }: { result: Product
       type: "ELITE_REQUEST_WHATNOT_DRAFT",
       requestId: id,
       draft: {
-        title: result.title,
+        title: formatWhatnotTitle(current),
         description: formatWhatnotDescription(result.specs),
         fullResults: currentResults,
         price: draftListingPrice(current, isAuction),
@@ -160,6 +160,7 @@ export default function WhatnotDraftButton({ result, photos }: { result: Product
               </select>
             </label>
           </div>
+          <p className="text-sm text-gray-700"><span className="font-semibold">Whatnot title</span> {formatWhatnotTitle(result)}</p>
           {isAuction && <p className="text-sm text-gray-700">
             {draftPrice === null
               ? "Set the starting bid in Whatnot when Elite has no verified price."

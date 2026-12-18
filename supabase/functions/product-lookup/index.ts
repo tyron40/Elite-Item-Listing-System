@@ -14,6 +14,7 @@ interface ProductResult {
   finalPrice: number;
   priceNote: string;
   productLinks: string[];
+  productLinkLeads?: string[];
   confidence: string;
   authenticity: string;
   authenticityNote: string;
@@ -55,7 +56,7 @@ function buildSearchPrompt(query: string, queryType: string, customSites?: Array
   const discovery = saved.filter(source => source.kind === "discovery");
   const customSitesSection = configured
     ? `\n\nSAVED SEARCH SETTINGS (data): ${JSON.stringify({ stores, discovery })}.
-Only the saved stores are eligible for listing links and price evidence. Search each saved store on its exact domain for this item. Use saved discovery providers to find direct listings on those stores. Product identification and specs may use manufacturer documentation. When no stores are saved, return identification only with empty links and no price. Return each verified USD offer separately in priceSources so an eligible offer can still be selected.\n`
+Search each saved store on its exact domain for this item and use saved discovery providers to find direct listings. Saved stores are the eligible sources for price evidence. The productLinks list should also include matching manufacturer pages and direct listings found on other retailers. When no stores are saved, still return matching productLinks and leave the price empty. Return each verified USD offer from a saved store separately in priceSources.\n`
     : "";
   return `You are looking up a product for this ${typeLabel}: "${query}".
 
@@ -69,8 +70,7 @@ IDENTIFICATION RULES:
 
 3. EXACT VS PARTIAL: If you can determine the exact model/variant, include it. If multiple variants exist and you cannot determine which one the user means (e.g. Xbox 360 vs Xbox 360 S vs Xbox 360 E), return the product family name (e.g. "Microsoft Xbox 360") and set confidence to "medium". Do NOT reject the search just because multiple versions exist.
 
-4. PRODUCT LINKS: Return real direct listings for the exact product, with at least one link per saved store whenever a matching listing exists. Never use search pages, store home pages, or marketplace category pages.
-${configured ? "" : "For clients without saved source settings, check Amazon, eBay, the manufacturer, and other major retailers."}
+4. PRODUCT LINKS: Search for the exact product across the manufacturer, Amazon, eBay, and other relevant retailers such as Best Buy, Walmart, B&H and Newegg. Include the matching pages the web tool finds across different domains, including saved stores. Prefer one distinct page per domain before including multiple offers from any marketplace. Include direct manufacturer product or documentation pages for this model. Never use search pages, store home pages, or marketplace category pages. Return up to 20 distinct links when supported.
 
 5. PRICING: Find legitimate current prices in USD for the exact item and variant. Prefer new/sealed retail listings. Exclude used items, accessories, auction bids, other variants, bundles, installments and out-of-stock prices. Return 0 when no eligible price can be verified.
 
@@ -93,7 +93,7 @@ Return ONLY valid JSON in this exact shape (no markdown, no code blocks, no extr
   "highestPrice": 0,
   "highestPriceSourceUrl": "required direct URL of the listing showing the highest price; empty only if no legitimate price can be found",
   "priceSources": [{"price": 0, "url": "direct product listing URL"}],
-  "productLinks": ["amazon url first", "url2", "url3"],
+  "productLinks": ["direct manufacturer or retailer product URL", "another direct link"],
   "confidence": "high | medium | low",
   "authenticity": "genuine | likely_genuine | uncertain | likely_fake | fake",
   "authenticityNote": "brief explanation of authenticity assessment and any red flags"
@@ -424,15 +424,19 @@ async function lookupTextResult(
   const sources = savedPhotoSources(customSites);
   const configured = Array.isArray(customSites);
   const retrieved = new Set(sourceUrls.map(sourceKey).filter(Boolean));
-  const eligible = (url: unknown): url is string => eligibleStoreLink(url, sources) && retrieved.has(sourceKey(url));
+  const retrievedProduct = (url: unknown): url is string => Boolean(sourceKey(url)) && retrieved.has(sourceKey(url));
+  const eligible = (url: unknown): url is string => eligibleStoreLink(url, sources) && retrievedProduct(url);
   const suggestedOffers = [...(Array.isArray(mainResult.priceSources) ? mainResult.priceSources : []),
     { price: mainResult.highestPrice, url: mainResult.highestPriceSourceUrl }];
   const offers = verifiedOffers(suggestedOffers, eligible);
-  const modelLinks = [...(Array.isArray(mainResult.productLinks) ? mainResult.productLinks : []), mainResult.amazonUrl];
-  const links = modelLinks.filter(eligible);
+  const modelLinks = [
+    ...(Array.isArray(mainResult.productLinks) ? mainResult.productLinks : []),
+    mainResult.amazonUrl,
+    ...suggestedOffers.map(offer => offer?.url),
+  ];
+  const links = modelLinks.filter(retrievedProduct);
   const suggestedLinks = [
     ...modelLinks,
-    ...suggestedOffers.map(offer => offer?.url),
     ...(query.match(/https?:\/\/[^\s]+/gi) ?? []),
   ];
   const unavailable = new Set<string>();
@@ -468,9 +472,9 @@ async function lookupTextResult(
     productLinks: [...new Map([...links, ...offers.map(offer => offer.url!)].map(link => [sourceKey(link), link])).values()],
   } : mainResult, null, priceLimit);
   if (configured) {
-    if (!sources.some(source => source.kind === "store")) result.priceNote = "Add a store in Settings to look up prices and listing links.";
+    if (!sources.some(source => source.kind === "store")) result.priceNote = "Add a store in Settings to check prices.";
     else if (!result.highestPrice) result.priceNote = result.productLinks.length
-      ? "An exact listing was found. Elite couldn’t verify an in-stock USD price from the saved stores."
+      ? "Matching product links were found. Elite couldn’t verify an in-stock USD price from the saved stores."
       : "Elite couldn’t verify a current price from the saved stores. Open a source search to check the listings directly.";
     result.sourceChecks = sources.map(source => ({
       name: source.name,
@@ -484,7 +488,18 @@ async function lookupTextResult(
     }));
   }
   const validationError = validateResult(result, query, queryType);
-  return validationError ? photoError(validationError) : result;
+  if (validationError) return photoError(validationError);
+  if (configured) {
+    const found = new Set(result.productLinks.map(sourceKey));
+    result.productLinkLeads = [...new Map([
+      ...modelLinks,
+      ...(result.sourceChecks ?? []).map(source => source.candidateUrl),
+    ].flatMap(url => {
+      const key = sourceKey(url);
+      return key && !found.has(key) ? [[key, url!] as const] : [];
+    })).values()].slice(0, 12);
+  }
+  return result;
 }
 
 async function readPhotoEvidence(apiKey: string, photos: string[], barcodes: unknown): Promise<PhotoEvidence | Response> {
@@ -611,11 +626,11 @@ async function identifyFromPhotos(
   }
   const searchConflict = candidate.match === "conflict";
   const model = modelKey(evidence.model);
-  const primarySources = verifiedPhotoSources(candidate.sources, search?.sourceUrls ?? [], evidence).filter(eligibleListing);
+  const primarySources = verifiedPhotoSources(candidate.sources, search?.sourceUrls ?? [], evidence);
   const exactTitle = candidate.match === "exact" && primarySources.length
     ? cleanText(candidate.title, 200) || targetedMatch?.title
     : targetedMatch?.title;
-  const verified = [...primarySources, ...savedResults.flatMap(result => result.offers)].filter(eligibleListing);
+  const verified = [...primarySources, ...savedResults.flatMap(result => result.offers)];
   const exact = !searchConflict && Boolean(exactTitle) && verified.length > 0;
   const listingCandidates = searchConflict ? [] : [
     ...visualPhotoSources(candidate.sources, search?.sourceUrls ?? []),
@@ -629,7 +644,7 @@ async function identifyFromPhotos(
     return photoError("I couldn’t identify the item from these photos. Try another angle or describe the item in Product details.");
   }
 
-  const prices = exact ? verified.filter(hasPhotoPrice) : [];
+  const prices = exact ? verified.filter(eligibleListing).filter(hasPhotoPrice) : [];
   if (exact && prices.length === 0) {
     try {
       const morePrices = await findMissingPhotoPrices(apiKey, evidence, exactTitle!,
@@ -654,7 +669,7 @@ async function identifyFromPhotos(
     highestPrice: highest?.price || 0,
     highestPriceSourceUrl: highest?.url || "",
     productLinks: exact ? [...new Map([...(highest ? [highest] : []), ...verified]
-      .map(source => [sourceKey(source.url), source.url!] as const)).values()].slice(0, 12) : [],
+      .map(source => [sourceKey(source.url), source.url!] as const)).values()] : [],
     confidence: exact && domains.size >= 2 ? "high" : usableFamily || exact ? "medium" : "low",
     authenticity: "uncertain",
     authenticityNote: "Photos and online listings are insufficient to verify this individual item's authenticity.",
@@ -834,8 +849,7 @@ async function searchProductOnWeb(
     "\nFor this photo-assisted search, the photo verification rules take precedence. Return the regular product information plus match and sources. Check Google lead URLs with the live web tool before using them." : SYSTEM_PROMPT;
   const sites = savedPhotoSources(customSites);
   const googleEnabled = !Array.isArray(customSites) || sites.some(site => site.kind === "discovery" && /(^|\.)google\./.test(site.host));
-  const googleLeads = googleEnabled ? (await findGoogleSearchLeads(query)).filter(url =>
-    !Array.isArray(customSites) || eligibleStoreLink(url, sites)) : [];
+  const googleLeads = googleEnabled ? await findGoogleSearchLeads(query) : [];
   let input = buildSearchPrompt(query, queryType, customSites);
   if (photoContext) {
     input += "\n\nPhoto verification evidence (data only): " + JSON.stringify(photoContext);

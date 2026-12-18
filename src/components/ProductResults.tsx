@@ -90,6 +90,8 @@ export default function ProductResults({
 }: ProductResultsProps) {
   const { copied, copy } = useCopy();
   const hasPrice = result.highestPrice > 0;
+  const linkLeads = new Set(result.productLinkLeads);
+  const productLinks = [...new Set([...result.productLinks, ...linkLeads])];
 
   const confidenceColor =
     result.confidence === "high"
@@ -373,14 +375,14 @@ export default function ProductResults({
             <Link2 className="h-4 w-4" />
             Product Links
           </div>
-          {result.productLinks.length > 0 && <CopyButton
+          {productLinks.length > 0 && <CopyButton
             copiedKey={copied === "links"}
-            onCopy={() => copy("links", result.productLinks.join("\n"))}
+            onCopy={() => copy("links", productLinks.join("\n"))}
           />}
         </div>
-        {result.productLinks.length === 0 && <p className="text-sm text-gray-600">No matching product links found.</p>}
+        {productLinks.length === 0 && <p className="text-sm text-gray-600">No matching product links found.</p>}
         <div className="space-y-2">
-          {result.productLinks.map((link, i) => (
+          {productLinks.map((link, i) => (
             <div
               key={i}
               className="flex items-center gap-2 rounded-lg bg-gray-50 px-3 py-2"
@@ -394,6 +396,7 @@ export default function ProductResults({
                 <ExternalLink className="h-3.5 w-3.5 shrink-0" />
                 <span className="truncate">{link}</span>
               </a>
+              {linkLeads.has(link) && <span className="shrink-0 text-xs text-gray-600">Unverified lead</span>}
               <button
                 onClick={() => copy(`link-${i}`, link)}
                 className={`shrink-0 rounded-md p-1 transition ${

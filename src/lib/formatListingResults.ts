@@ -16,9 +16,18 @@ export function formatListingResults(result: ProductResult): string {
     hasPrice && Number.isFinite(result.finalPrice) ? `FINAL LISTING PRICE: ${currency.format(result.finalPrice)}` : "",
     result.priceNote ? `PRICE NOTE: ${result.priceNote}` : "",
     result.productLinks.length ? ["PRODUCT LINKS:", ...result.productLinks.map(link => `- ${link}`)].join("\n") : "",
+    result.productLinkLeads?.length ? ["PRODUCT LINK LEADS:", ...result.productLinkLeads.map(link => `- ${link}`)].join("\n") : "",
     result.visualListings?.length ? ["COMPARABLE LISTINGS:", ...result.visualListings.map(link =>
       `- ${typeof link.price === "number" ? currency.format(link.price) + " " : ""}${link.url}`)].join("\n") : "",
   ].filter(Boolean).join("\n\n");
+}
+
+export function formatWhatnotTitle(result: ProductResult): string {
+  const title = result.title.trim();
+  const price = result.highestPrice;
+  if (result.photoMatch === "family" || !Number.isFinite(price) || price <= 0) return title;
+  const prefix = Number.isInteger(price) ? "$" + price.toLocaleString("en-US") : currency.format(price);
+  return `${prefix} ${title.replace(/^\$[\d,]+(?:\.\d{2})?\s+/, "")}`.trim();
 }
 
 export function formatWhatnotDescription(specs: string[]): string {

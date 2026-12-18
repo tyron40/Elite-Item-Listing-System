@@ -28,6 +28,7 @@ export interface ProductResult {
   finalPrice: number;
   priceNote: string;
   productLinks: string[];
+  productLinkLeads?: string[];
   confidence: string;
   authenticity: string;
   authenticityNote: string;
