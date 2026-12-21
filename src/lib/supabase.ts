@@ -29,6 +29,13 @@ export interface ProductResult {
   priceNote: string;
   productLinks: string[];
   productLinkLeads?: string[];
+  lowestPrice?: number;
+  lowestPriceSourceUrl?: string;
+  matchedSources?: Array<{
+    name: string;
+    host: string;
+    listings: Array<{ url: string; price?: number; condition?: string }>;
+  }>;
   confidence: string;
   authenticity: string;
   authenticityNote: string;

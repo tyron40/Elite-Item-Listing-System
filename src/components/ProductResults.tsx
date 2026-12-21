@@ -259,7 +259,23 @@ export default function ProductResults({
       </div>
 
       {/* Price cards */}
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className={result.lowestPrice ? "grid gap-4 sm:grid-cols-3" : "grid gap-4 sm:grid-cols-2"}>
+        {result.lowestPrice && result.lowestPriceSourceUrl ? (
+          <div className="rounded-xl border border-gray-200 bg-white p-4">
+            <div className="flex items-center justify-between gap-2">
+              <p className="flex items-center gap-2 text-sm font-medium text-gray-500">
+                <BadgeCheck className="h-4 w-4" /> Lowest Verified Price
+              </p>
+              <CopyButton copiedKey={copied === "lowestPrice"}
+                onCopy={() => copy("lowestPrice", formatPrice(result.lowestPrice!))} />
+            </div>
+            <p className="mt-1 text-2xl font-bold text-gray-900">{formatPrice(result.lowestPrice)}</p>
+            <a href={result.lowestPriceSourceUrl} target="_blank" rel="noopener noreferrer"
+              className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-emerald-700 hover:underline">
+              View lowest-priced listing <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+          </div>
+        ) : null}
         {/* Highest price */}
         <div className="group rounded-xl border border-gray-200 bg-white p-4 transition hover:border-emerald-300 hover:shadow-md">
           <div className="mb-1 flex items-center justify-between">
@@ -314,6 +330,33 @@ export default function ProductResults({
           <DollarSign className="mt-0.5 h-4 w-4 shrink-0 text-gray-400" />
           <span>{result.priceNote}</span>
         </div>
+      )}
+
+      {Boolean(result.matchedSources?.length) && (
+        <section aria-label="Sources that found the item" className="rounded-xl border border-gray-200 bg-white p-4">
+          <h3 className="text-sm font-semibold text-gray-800">Sources that found the item ({result.matchedSources?.length})</h3>
+          <ul className="mt-3 space-y-3">
+            {result.matchedSources?.map(source => (
+              <li key={source.host} className="rounded-lg bg-gray-50 px-3 py-2.5">
+                <p className="text-sm font-medium text-gray-900">{source.name}</p>
+                <ul className="mt-1 space-y-1.5">
+                  {source.listings.map(listing => (
+                    <li key={listing.url} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-sm">
+                      <a href={listing.url} target="_blank" rel="noopener noreferrer"
+                        className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-emerald-700 hover:underline">
+                        <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">{listing.url}</span>
+                      </a>
+                      <span className={listing.price ? "font-semibold text-gray-900" : "text-xs text-gray-600"}>
+                        {listing.price ? `$${formatPrice(listing.price)}${listing.condition ? ` · ${listing.condition}` : ""}` : "Product page"}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       {Boolean(result.sourceChecks?.length) && (
