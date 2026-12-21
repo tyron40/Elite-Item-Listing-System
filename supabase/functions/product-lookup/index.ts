@@ -530,9 +530,11 @@ async function recoverListingPrices(
     ], true, AbortSignal.timeout(24_000));
     const retrieved = new Set(checked.sourceUrls.map(sourceKey).filter(Boolean));
     const eligible = (url: unknown): url is string => eligibleStoreLink(url, stores) && retrieved.has(sourceKey(url));
-    const parsed = JSON.parse(extractJson(checked.content));
+    const parsed = JSON.parse(extractJson(checked.content)) as {
+      priceSources?: Array<PriceSource & { currency?: string; condition?: string }>;
+    };
     const offers: VerifiedOffer[] = (Array.isArray(parsed?.priceSources) ? parsed.priceSources : []).flatMap(offer => {
-      if (offer?.currency !== "USD" || !["new", "open-box", "refurbished", "used"].includes(offer.condition)) return [];
+      if (offer?.currency !== "USD" || !["new", "open-box", "refurbished", "used"].includes(offer.condition ?? "")) return [];
       return verifiedOffers([offer], eligible).map(price => ({ ...price, condition: offer.condition }));
     });
     const newOffers = offers.filter(offer => offer.condition === "new");
