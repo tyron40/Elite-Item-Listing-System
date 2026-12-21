@@ -332,6 +332,10 @@ export default function ProductResults({
         </div>
       )}
 
+      {result.priceRefreshNote && (
+        <p role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{result.priceRefreshNote}</p>
+      )}
+
       {Boolean(result.matchedSources?.length) && (
         <section aria-label="Sources that found the item" className="rounded-xl border border-gray-200 bg-white p-4">
           <h3 className="text-sm font-semibold text-gray-800">Sources that found the item ({result.matchedSources?.length})</h3>

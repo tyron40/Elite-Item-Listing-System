@@ -46,6 +46,12 @@ interface PhotoReading {
   photoText?: string[];
 }
 
+function previousHighest(result: ProductResult | null, isRefresh: boolean, sourceKey: string) {
+  if (!isRefresh || !result?.highestPriceSourceUrl || !(result.highestPrice > 0) ||
+      (result.searchSourceKey && result.searchSourceKey !== sourceKey)) return;
+  return { url: result.highestPriceSourceUrl, price: result.highestPrice };
+}
+
 function combinePhotoDetails(details: string, reading: PhotoReading) {
   const fields = [reading.photoQuery, ...(reading.photoText ?? []), ...details.split(" · ").map(part => part.trim())]
     .filter(Boolean) as string[];
@@ -168,7 +174,7 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
       const response = await fetch(apiUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}` },
-        body: JSON.stringify({ query: searchQuery, queryType: type, customSites, priceLimit }),
+        body: JSON.stringify({ query: searchQuery, queryType: type, customSites, priceLimit, previousHighest: previousHighest(result, isRefresh, sourceKey) }),
       });
       if (!response.ok) {
         const errBody = await response.json().catch(() => ({}));
@@ -240,7 +246,7 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
       const response = await fetch(apiUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}` },
-        body: JSON.stringify({ images, photoBarcodes, photoDetails, photoEvidence: reading?.reading.photoEvidence, customSites, priceLimit }),
+        body: JSON.stringify({ images, photoBarcodes, photoDetails, photoEvidence: reading?.reading.photoEvidence, customSites, priceLimit, previousHighest: previousHighest(result, isRefresh, sourceKey) }),
         signal: AbortSignal.timeout(140_000),
       });
       const data = await response.json().catch(() => null) as (ProductResult & { error?: string }) | null;
@@ -305,11 +311,12 @@ function AuthenticatedApp({ isAdmin, userEmail, username, onSignOut }: { isAdmin
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
-    if (loading || attachingPhotos || readingPhotos) return;
+    if (loading || refreshing || attachingPhotos || readingPhotos) return;
     if (draftPhotos.length) void submitCombinedSearch(query);
     else void handleSearch(query, queryType);
   };
   const handleRefresh = () => {
+    if (refreshing || loading) return;
     const previous = lastPhotoSearch.current;
     if (previous) void handleImageSearch(previous.images, previous.photoDetails, true);
     else if (lastQuery) void handleSearch(lastQuery.query, lastQuery.type, true);

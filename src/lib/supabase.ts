@@ -31,6 +31,7 @@ export interface ProductResult {
   productLinkLeads?: string[];
   lowestPrice?: number;
   lowestPriceSourceUrl?: string;
+  priceRefreshNote?: string;
   matchedSources?: Array<{
     name: string;
     host: string;
